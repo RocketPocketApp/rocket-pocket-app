@@ -7,9 +7,9 @@ import time
 import urllib.parse
 from typing import Optional, Dict, Any
 
-from fastapi import FastAPI, HTTPException, Form
+from fastapi import FastAPI, HTTPException, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import httpx2
 
 import database
@@ -32,6 +32,14 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 def verify_telegram_init_data(init_data: str, bot_token: str) -> Optional[Dict[str, Any]]:
@@ -57,7 +65,10 @@ def verify_telegram_init_data(init_data: str, bot_token: str) -> Optional[Dict[s
         calculated_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
 
         if hmac.compare_digest(calculated_hash, received_hash):
-            return json.loads(parsed_data.get("user", "{}"))
+            user_obj = json.loads(parsed_data.get("user", "{}"))
+            if not isinstance(user_obj.get("id"), int):
+                return None
+            return user_obj
         return None
     except Exception as e:
         logger.error(f"Error validating initData: {e}")
@@ -68,33 +79,49 @@ sync_rate_limit: Dict[int, float] = {}
 feedback_rate_limit: Dict[int, float] = {}
 
 
+def _check_rate_limit(cache: Dict[int, float], user_id: int, min_interval: float, now: float) -> bool:
+    if len(cache) > 2000:
+        cutoff = now - max(60.0, min_interval * 10)
+        expired = [k for k, ts in cache.items() if ts < cutoff]
+        for k in expired:
+            cache.pop(k, None)
+    last_ts = cache.get(user_id, 0.0)
+    if now - last_ts < min_interval:
+        return False
+    cache[user_id] = now
+    return True
+
+
 class AuthPayload(BaseModel):
-    initData: str
+    initData: str = Field(..., max_length=4096)
 
 
 class SyncTapsPayload(BaseModel):
-    initData: str
-    tapsDelta: int = 0
+    initData: str = Field(..., max_length=4096)
+    tapsDelta: int = Field(0, ge=0, le=2000)
 
 
 class UpgradePayload(BaseModel):
-    initData: str
-    upgradeType: str
+    initData: str = Field(..., max_length=4096)
+    upgradeType: str = Field(..., pattern="^(multitap|energy|passive)$")
 
 
 class QuestPayload(BaseModel):
-    initData: str
-    taskId: str
+    initData: str = Field(..., max_length=4096)
+    taskId: str = Field(..., pattern="^task[234]$")
 
 
 class BoostPayload(BaseModel):
-    initData: str
-    bonus: int = 150
+    initData: str = Field(..., max_length=4096)
 
 
 class InvoiceRequest(BaseModel):
-    initData: str
-    itemId: str
+    initData: str = Field(..., max_length=4096)
+    itemId: str = Field(..., max_length=64)
+
+
+class LeaderboardPayload(BaseModel):
+    initData: Optional[str] = Field(None, max_length=4096)
 
 
 @app.post("/api/user-profile")
@@ -122,13 +149,12 @@ async def sync_player_progress(payload: SyncTapsPayload):
 
     user_id = user["id"]
     now = time.time()
-    if now - sync_rate_limit.get(user_id, 0) < 0.8:
+    if not _check_rate_limit(sync_rate_limit, user_id, 0.8, now):
         raise HTTPException(status_code=429, detail="Too Many Requests")
-    sync_rate_limit[user_id] = now
 
     updated = database.sync_taps(
         telegram_id=user_id,
-        taps_delta=max(0, payload.tapsDelta),
+        taps_delta=payload.tapsDelta,
         first_name=user.get("first_name", "Пилот"),
         username=user.get("username", ""),
     )
@@ -168,8 +194,8 @@ async def api_ad_boost(payload: BoostPayload):
     user = verify_telegram_init_data(payload.initData, BOT_TOKEN)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid cryptographic signature")
-    safe_bonus = 150 if payload.bonus > 0 else 0
-    res = database.apply_ad_boost(user["id"], reward_bonus=safe_bonus)
+    # Never trust client-supplied bonus; enforce cooldown & daily cap server-side
+    res = database.apply_ad_boost(user["id"], reward_bonus=0)
     if not res.get("ok"):
         raise HTTPException(status_code=429, detail=res.get("error", "Boost cooldown"))
     return {"ok": True, "user": res["user"]}
@@ -186,19 +212,19 @@ async def create_stars_invoice(payload: InvoiceRequest):
         raise HTTPException(status_code=400, detail="Unknown Stars item")
 
     invoice_payload = f"item:{payload.itemId}:user:{user['id']}:time:{int(time.time())}"
-    client = httpx2.Client(timeout=15.0)
     try:
-        res = client.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/createInvoiceLink",
-            json={
-                "title": item["title"],
-                "description": item["description"],
-                "payload": invoice_payload,
-                "currency": "XTR",
-                "prices": [{"label": item["title"], "amount": item["stars"]}],
-            },
-        )
-        data = res.json()
+        async with httpx2.AsyncClient(timeout=15.0) as client:
+            res = await client.post(
+                f"https://api.telegram.org/bot{BOT_TOKEN}/createInvoiceLink",
+                json={
+                    "title": item["title"],
+                    "description": item["description"],
+                    "payload": invoice_payload,
+                    "currency": "XTR",
+                    "prices": [{"label": item["title"], "amount": item["stars"]}],
+                },
+            )
+            data = res.json()
         if data.get("ok"):
             return {"ok": True, "invoiceLink": data["result"], "item": item}
         logger.error(f"createInvoiceLink failed: {data}")
@@ -211,26 +237,25 @@ async def create_stars_invoice(payload: InvoiceRequest):
 
 
 @app.get("/api/leaderboard")
-async def get_leaderboard():
-    top_pilots = database.get_leaderboard(50)
-    safe_list = [
-        {
-            "rank": p["rank"],
-            "telegram_id": p["telegram_id"],
-            "display_name": p["display_name"],
-            "balance": p["balance"],
-            "has_gold_skin": bool(p.get("has_gold_skin")),
-        }
-        for p in top_pilots
-    ]
-    return {"ok": True, "leaderboard": safe_list}
+async def get_leaderboard_public():
+    return {"ok": True, "leaderboard": database.get_leaderboard(50)}
+
+
+@app.post("/api/leaderboard")
+async def get_leaderboard_authed(payload: LeaderboardPayload):
+    viewer_id = None
+    if payload.initData:
+        user = verify_telegram_init_data(payload.initData, BOT_TOKEN)
+        if user:
+            viewer_id = user["id"]
+    return {"ok": True, "leaderboard": database.get_leaderboard(50, viewer_id=viewer_id)}
 
 
 @app.post("/api/submit-feedback")
 async def submit_feedback(
-    initData: str = Form(...),
-    text: str = Form(""),
-    tag: str = Form("Идея"),
+    initData: str = Form(..., max_length=4096),
+    text: str = Form("", max_length=500),
+    tag: str = Form("Идея", max_length=40),
 ):
     user = verify_telegram_init_data(initData, BOT_TOKEN)
     if not user:
@@ -238,9 +263,8 @@ async def submit_feedback(
 
     user_id = user["id"]
     now = time.time()
-    if now - feedback_rate_limit.get(user_id, 0) < 5.0:
+    if not _check_rate_limit(feedback_rate_limit, user_id, 5.0, now):
         raise HTTPException(status_code=429, detail="Wait a few seconds before sending again")
-    feedback_rate_limit[user_id] = now
 
     clean_text = text.strip()[:400]
     if not clean_text:
@@ -266,14 +290,14 @@ async def submit_feedback(
         f"🛰 <i>Отправлено через Центр Управления Полётами (100% Text Feedback).</i>"
     )
 
-    client = httpx2.Client(timeout=15.0)
     try:
-        resp = client.post(
-            f"https://api.telegram.org/bot{ADMIN_BOT_TOKEN}/sendMessage",
-            json={"chat_id": ADMIN_CHAT_ID, "text": report_message, "parse_mode": "HTML"},
-        )
-        if not resp.json().get("ok"):
-            raise HTTPException(status_code=502, detail="Admin bot delivery failed")
+        async with httpx2.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(
+                f"https://api.telegram.org/bot{ADMIN_BOT_TOKEN}/sendMessage",
+                json={"chat_id": ADMIN_CHAT_ID, "text": report_message, "parse_mode": "HTML"},
+            )
+            if not resp.json().get("ok"):
+                raise HTTPException(status_code=502, detail="Admin bot delivery failed")
         return {"ok": True, "status": "success"}
     except HTTPException:
         raise

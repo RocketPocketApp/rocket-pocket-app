@@ -334,7 +334,10 @@ class TelegramBotClient:
                         updates = data.get("result", [])
                         for update in updates:
                             offset = max(offset, update["update_id"] + 1)
-                            self.handle_update(update)
+                            try:
+                                self.handle_update(update)
+                            except Exception as update_err:
+                                logger.error(f"Failed to process update {update.get('update_id')}: {update_err}")
                 time.sleep(0.2)
             except Exception as e:
                 logger.error(f"Polling error: {e}")
