@@ -35,6 +35,9 @@ const DEFAULT_STATE = {
 let state = loadState();
 let pendingTaps = 0;
 let isSyncing = false;
+let isPurchasingStars = false;
+let energyCarry = 0;
+let lastRegenTick = Date.now();
 
 // DOM Elements
 const scoreCounter = document.getElementById('score-counter');
@@ -108,15 +111,20 @@ function normalizeState(s) {
   return s;
 }
 
-function applyServerUser(serverUser, rank) {
+function applyServerUser(serverUser, rank, keepPendingDelta = false) {
   if (!serverUser) return;
-  state.score = typeof serverUser.balance === 'number' ? serverUser.balance : state.score;
-  state.energy = typeof serverUser.energy === 'number' ? serverUser.energy : state.energy;
+  const tapPower = serverUser.multitap_level || state.multitapLvl || 1;
+  const pendingScore = keepPendingDelta ? (pendingTaps * tapPower) : 0;
+  const pendingCount = keepPendingDelta ? pendingTaps : 0;
+
+  state.score = (typeof serverUser.balance === 'number' ? serverUser.balance : state.score) + pendingScore;
   state.maxEnergy = typeof serverUser.max_energy === 'number' ? serverUser.max_energy : state.maxEnergy;
-  state.multitapLvl = serverUser.multitap_level || state.multitapLvl;
+  const baseEnergy = typeof serverUser.energy === 'number' ? serverUser.energy : state.energy;
+  state.energy = Math.max(0, Math.min(state.maxEnergy, baseEnergy - pendingScore));
+  state.multitapLvl = tapPower;
   state.energyLvl = serverUser.energy_level || state.energyLvl;
   state.passiveLvl = typeof serverUser.passive_level === 'number' ? serverUser.passive_level : state.passiveLvl;
-  state.tapsCount = typeof serverUser.taps_count === 'number' ? serverUser.taps_count : state.tapsCount;
+  state.tapsCount = (typeof serverUser.taps_count === 'number' ? serverUser.taps_count : state.tapsCount) + pendingCount;
   state.invitedCount = typeof serverUser.referrals_count === 'number' ? serverUser.referrals_count : state.invitedCount;
   state.refEarnedTotal = typeof serverUser.ref_earned_total === 'number' ? serverUser.ref_earned_total : state.refEarnedTotal;
   state.hasGoldSkin = Boolean(serverUser.has_gold_skin);
@@ -126,6 +134,7 @@ function applyServerUser(serverUser, rank) {
   if (typeof rank === 'number') {
     state.rank = rank;
   }
+  lastRegenTick = Date.now();
   normalizeState(state);
   saveState();
   updateUI();
@@ -202,7 +211,7 @@ async function fetchUserProfile() {
   try {
     const data = await apiPost('/api/user-profile', {});
     if (data && data.ok) {
-      applyServerUser(data.user, data.rank);
+      applyServerUser(data.user, data.rank, pendingTaps > 0);
       if (data.user && data.user.passive_earned_last_session > 0) {
         showNotice(`🚀 ИИ-Автопилот собрал пока тебя не было: +${data.user.passive_earned_last_session.toLocaleString()} ⚡`);
       }
@@ -226,7 +235,7 @@ async function flushPendingTaps(showAlertOnDone = false) {
   try {
     const data = await apiPost('/api/sync', { tapsDelta: tapsToSync });
     if (data && data.ok) {
-      applyServerUser(data.user, data.rank);
+      applyServerUser(data.user, data.rank, true);
       if (showAlertOnDone) showNotice("🚀 Бортовой журнал синхронизирован с сервером!");
     }
   } catch (e) {
@@ -379,6 +388,9 @@ function updateUI() {
 
 // Switch tabs
 function switchTab(targetId) {
+  if (leaderboardModal && !leaderboardModal.classList.contains('hidden')) {
+    leaderboardModal.classList.add('hidden');
+  }
   tabButtons.forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === targetId);
   });
@@ -458,13 +470,27 @@ tapBtn.addEventListener('pointerdown', (e) => {
   handleTap(e);
 });
 
-// Energy Regen + Periodic Sync
-setInterval(() => {
-  if (state.energy < state.maxEnergy) {
-    state.energy = Math.min(state.maxEnergy, state.energy + 2);
-    updateUI();
+// Energy Regen (synced with server formula: 1.7 + 0.3/lvl per sec, real elapsed time) + Periodic Sync
+function tickEnergyRegen() {
+  const now = Date.now();
+  const dtSec = Math.max(0, (now - lastRegenTick) / 1000);
+  lastRegenTick = now;
+
+  if (state.energy < state.maxEnergy && dtSec > 0) {
+    const ratePerSec = 1.7 + Math.max(0, state.energyLvl - 1) * 0.3;
+    energyCarry += dtSec * ratePerSec;
+    const whole = Math.floor(energyCarry);
+    if (whole >= 1) {
+      energyCarry -= whole;
+      state.energy = Math.min(state.maxEnergy, state.energy + whole);
+      updateUI();
+    }
+  } else {
+    energyCarry = 0;
   }
-}, 1200);
+}
+
+setInterval(tickEnergyRegen, 1000);
 
 setInterval(() => {
   if (pendingTaps > 0) {
@@ -473,8 +499,11 @@ setInterval(() => {
 }, 3000);
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && pendingTaps > 0) {
-    flushPendingTaps(false);
+  if (document.visibilityState === 'hidden') {
+    if (pendingTaps > 0) flushPendingTaps(false);
+  } else if (document.visibilityState === 'visible') {
+    tickEnergyRegen();
+    if (tg && tg.initData) fetchUserProfile();
   }
 });
 
@@ -548,6 +577,7 @@ buyPassiveBtn.addEventListener('click', () => {
 // In-App Telegram Stars Purchases
 starsButtons.forEach((btn) => {
   btn.addEventListener('click', async () => {
+    if (isPurchasingStars) return;
     const itemId = btn.dataset.starsItem;
     triggerHaptic('medium');
 
@@ -556,6 +586,8 @@ starsButtons.forEach((btn) => {
       return;
     }
 
+    isPurchasingStars = true;
+    btn.disabled = true;
     try {
       const data = await apiPost('/api/create-stars-invoice', { itemId });
       if (!data || !data.invoiceLink) {
@@ -580,6 +612,9 @@ starsButtons.forEach((btn) => {
     } catch (e) {
       triggerHaptic('error');
       showNotice(`❌ Ошибка оплаты: ${e.message}`);
+    } finally {
+      isPurchasingStars = false;
+      btn.disabled = false;
     }
   });
 });
@@ -613,10 +648,18 @@ async function openLeaderboard() {
   await flushPendingTaps(false);
 
   try {
-    const res = await fetch(`${BACKEND_API_URL}/api/leaderboard`);
+    let res;
+    if (tg && tg.initData) {
+      res = await fetch(`${BACKEND_API_URL}/api/leaderboard`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData: tg.initData })
+      });
+    } else {
+      res = await fetch(`${BACKEND_API_URL}/api/leaderboard`);
+    }
     const data = await res.json();
     const list = (data && data.leaderboard) || [];
-    const currentUserId = tg && tg.initDataUnsafe && tg.initDataUnsafe.user ? tg.initDataUnsafe.user.id : null;
 
     if (!list.length) {
       leaderboardListEl.innerHTML = '<div class="lb-loading">Рейтинг пока пуст — стань первым пилотом!</div>';
@@ -628,7 +671,7 @@ async function openLeaderboard() {
 
     list.forEach((pilot) => {
       const row = document.createElement('div');
-      const isMe = currentUserId && Number(pilot.telegram_id) === Number(currentUserId);
+      const isMe = Boolean(pilot.is_me);
       row.className = 'lb-row' + (isMe ? ' is-me' : '');
 
       const left = document.createElement('div');
@@ -666,37 +709,43 @@ if (leaderboardModal) {
   });
 }
 
-// Adsgram / Boost
+// Adsgram / Boost (No free exploit on ad failure/block)
 btnAdBoost.addEventListener('click', () => {
   triggerHaptic('medium');
-  const completeBoost = async (bonus) => {
+  const completeBoost = async () => {
     if (BACKEND_API_URL && tg && tg.initData) {
       try {
-        const data = await apiPost('/api/ad-boost', { bonus });
+        const data = await apiPost('/api/ad-boost', {});
         if (data && data.ok) {
           applyServerUser(data.user);
           triggerHaptic('success');
-          showNotice(bonus > 0 ? "📺 Реклама просмотрена! Бак на 100% полон +150 ⚡!" : "⚡ Бак мгновенно заправлен на 100%!");
+          showNotice("📺 Реклама просмотрена! Плазменный бак заправлен на 100%!");
           return;
         }
       } catch (e) {
+        triggerHaptic('warning');
         showNotice(`⏳ ${e.message}`);
         return;
       }
     }
     state.energy = state.maxEnergy;
-    if (bonus > 0) state.score += bonus;
     saveState();
     updateUI();
     triggerHaptic('success');
-    showNotice(bonus > 0 ? "📺 Реклама просмотрена! Бак на 100% полон +150 ⚡!" : "⚡ Бак мгновенно заправлен на 100%!");
+    showNotice("⚡ Бак мгновенно заправлен на 100%!");
   };
 
   if (window.Adsgram) {
     const AdController = window.Adsgram.init({ blockId: "int-test" });
-    AdController.show().then(() => completeBoost(150)).catch(() => completeBoost(0));
+    AdController.show()
+      .then(() => completeBoost())
+      .catch(() => {
+        triggerHaptic('error');
+        showNotice("📺 Просмотр рекламы не завершён или заблокирован. Попробуй снова.");
+      });
   } else {
-    completeBoost(0);
+    triggerHaptic('error');
+    showNotice("📺 Рекламный модуль Adsgram сейчас недоступен.");
   }
 });
 
