@@ -814,3 +814,163 @@ body {
   border: 1px solid var(--card-border);
   cursor: pointer;
 }
+
+/* Gold Skin Rocket Theme */
+.tap-circle.gold-skin {
+  background: radial-gradient(circle at 35% 35%, #fbbf24, #d97706 60%, #78350f);
+  border-color: rgba(253, 224, 71, 0.7);
+  box-shadow: 0 0 55px rgba(245, 158, 11, 0.65), inset 0 2px 18px rgba(255, 255, 255, 0.55);
+}
+
+/* Quick Shortcuts */
+.boost-btn.stars-shortcut {
+  border-color: rgba(251, 191, 36, 0.35);
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.12), rgba(21, 29, 48, 0.85));
+}
+
+.boost-tag-gold {
+  background: rgba(251, 191, 36, 0.25) !important;
+  color: #fbbf24 !important;
+}
+
+.boost-btn.top-shortcut {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.stars-section-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 6px 0 2px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fbbf24;
+  letter-spacing: 0.4px;
+}
+
+/* Leaderboard Modal */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 10, 22, 0.82);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 1000;
+  padding: 12px;
+}
+
+.modal-overlay.hidden {
+  display: none;
+}
+
+.modal-sheet {
+  width: 100%;
+  max-width: 440px;
+  max-height: 82vh;
+  background: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 22px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.6);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modal-header h3 {
+  font-size: 16px;
+  font-weight: 800;
+  margin: 0;
+}
+
+.modal-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.lb-my-rank-banner {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  text-align: center;
+  color: #e2e8f0;
+}
+
+.lb-my-rank-banner b {
+  color: #38bdf8;
+}
+
+.lb-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.lb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 14px;
+  font-size: 13px;
+}
+
+.lb-row.is-me {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.lb-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lb-rank {
+  font-weight: 800;
+  min-width: 28px;
+  color: #fbbf24;
+}
+
+.lb-name {
+  font-weight: 600;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lb-score {
+  font-weight: 800;
+  color: #38bdf8;
+  white-space: nowrap;
+}
+
+.lb-loading {
+  text-align: center;
+  padding: 24px;
+  color: #94a3b8;
+  font-size: 13px;
+}
