@@ -8,7 +8,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <!-- Adsgram SDK (Official Telegram Ads Network) -->
   <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -65,24 +65,24 @@
         </div>
         <div class="stats-row">
           <span>Тап: <b id="multitap-display">+1</b></span>
-          <span>Вместимость: <b id="max-energy-display">100</b></span>
+          <span>Вместимость: <b id="max-energy-display">500</b></span>
         </div>
         <div class="energy-bar-container">
           <div class="energy-bar" id="energy-bar" style="width: 100%;"></div>
         </div>
         <div class="energy-meta">
-          <span>Запас: <b id="energy-val">100</b> / <span id="energy-max-val">100</span></span>
+          <span>Запас: <b id="energy-val">500</b> / <span id="energy-max-val">500</span></span>
           <span id="recharge-badge">⚡ Восстановление</span>
         </div>
       </div>
 
       <div class="tap-zone-wrapper">
         <button id="tap-button" class="tap-circle" aria-label="Тапнуть ракету">
-          <span class="tap-symbol">🚀</span>
+          <span class="tap-symbol" id="tap-symbol">🚀</span>
         </button>
       </div>
 
-      <!-- Quick Boosters Strip -->
+      <!-- Quick Boosters & Actions Strip -->
       <div class="boost-strip">
         <button id="btn-ad-boost" class="boost-btn">
           <span class="boost-icon">📺</span>
@@ -93,11 +93,29 @@
           <span class="boost-tag">FREE</span>
         </button>
 
+        <button id="btn-open-shop" class="boost-btn stars-shortcut">
+          <span class="boost-icon">⭐</span>
+          <div class="boost-info">
+            <span class="boost-title">Ангар Stars</span>
+            <span class="boost-sub">Бусты и скин</span>
+          </div>
+          <span class="boost-tag boost-tag-gold">SHOP</span>
+        </button>
+
+        <button id="btn-open-top" class="boost-btn top-shortcut">
+          <span class="boost-icon">🏆</span>
+          <div class="boost-info">
+            <span class="boost-title">Топ пилотов</span>
+            <span class="boost-sub">Зал Славы</span>
+          </div>
+          <span class="boost-tag" id="my-rank-pill">#—</span>
+        </button>
+
         <button id="btn-save-score" class="boost-btn sync-btn">
           <span class="boost-icon">📡</span>
           <div class="boost-info">
-            <span class="boost-title">Бортовой журнал</span>
-            <span class="boost-sub">Отправить в чат</span>
+            <span class="boost-title">Синхронизация</span>
+            <span class="boost-sub">Сохранить прогресс</span>
           </div>
           <span class="boost-tag">SYNC</span>
         </button>
@@ -108,7 +126,7 @@
     <main class="tab-content" id="tab-upgrades">
       <div class="section-header">
         <h3>Цех модернизации</h3>
-        <p class="subtitle">Улучшай модули ракеты для сверхсветовой скорости</p>
+        <p class="subtitle">Улучшай модули ракеты и открывай бусты Telegram Stars</p>
       </div>
 
       <div class="upgrade-list">
@@ -151,16 +169,44 @@
           </button>
         </div>
 
-        <!-- Upgrade 4: Telegram Stars Skin -->
-        <div class="upgrade-card premium-card" id="upg-stars-skin">
-          <div class="upgrade-icon">⭐</div>
+        <!-- Stars Hangar Section -->
+        <div class="stars-section-divider" id="stars-hangar-section">
+          <span>⭐ Космический ангар (Telegram Stars)</span>
+        </div>
+
+        <div class="upgrade-card premium-card" id="upg-stars-overcharge">
+          <div class="upgrade-icon">⚡</div>
           <div class="upgrade-details">
-            <div class="upgrade-name">Золотая обшивка</div>
-            <div class="upgrade-effect">Премиум-дизайн и x2 ко всем тапам</div>
-            <div class="upgrade-level">Telegram Stars</div>
+            <div class="upgrade-name">Плазменный Супер-Заряд</div>
+            <div class="upgrade-effect">Бак на 100% + 2,500 ⚡ на баланс</div>
+            <div class="upgrade-level">Мгновенный буст</div>
           </div>
-          <button class="btn-buy btn-stars" id="buy-stars">
-            <span>⭐ 50 Stars</span>
+          <button class="btn-buy btn-stars" data-stars-item="plasma_overcharge">
+            <span>⭐ 50</span>
+          </button>
+        </div>
+
+        <div class="upgrade-card premium-card" id="upg-stars-skin">
+          <div class="upgrade-icon">🌟</div>
+          <div class="upgrade-details">
+            <div class="upgrade-name">Набор Первопроходца</div>
+            <div class="upgrade-effect">Золотая обшивка, x2 тап + 5,000 ⚡</div>
+            <div class="upgrade-level" id="gold-skin-status">Telegram Stars</div>
+          </div>
+          <button class="btn-buy btn-stars" id="buy-stars" data-stars-item="starter_pack">
+            <span>⭐ 250</span>
+          </button>
+        </div>
+
+        <div class="upgrade-card premium-card" id="upg-stars-autopilot">
+          <div class="upgrade-icon">🤖</div>
+          <div class="upgrade-details">
+            <div class="upgrade-name">Автопилот PRO</div>
+            <div class="upgrade-effect">+1,200 ⚡/час навсегда (+10 ур.)</div>
+            <div class="upgrade-level">Максимальный доход</div>
+          </div>
+          <button class="btn-buy btn-stars" data-stars-item="autopilot_pro">
+            <span>⭐ 1000</span>
           </button>
         </div>
       </div>
@@ -276,14 +322,33 @@
         </button>
 
         <div class="cup-reward-note">
-          <span>🎁 Награда за донесение: <b>+100 ⚡ энергии</b> на баланс</span>
+          <span>🛰 Штаб читает все идеи! Лучшие предложения попадают в обновления игры.</span>
         </div>
       </div>
     </main>
 
+    <!-- Leaderboard Modal -->
+    <div id="leaderboard-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <div>
+            <h3>🏆 Зал Славы RocketPocket</h3>
+            <p class="subtitle">Топ-50 пилотов галактики</p>
+          </div>
+          <button id="close-leaderboard-btn" class="modal-close-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="lb-my-rank-banner">
+          Твоё место в рейтинге: <b id="lb-my-rank-val">#—</b>
+        </div>
+        <div class="lb-list" id="leaderboard-list">
+          <div class="lb-loading">Загрузка рейтинга...</div>
+        </div>
+      </div>
+    </div>
+
     <!-- Legal & Security Compliance Footer -->
     <footer class="footer">
-      <div style="margin-bottom: 4px;">RocketPocket v2.0 • Powered by Telegram WebApp & TON</div>
+      <div style="margin-bottom: 4px;">RocketPocket v2.1 • Powered by Telegram WebApp & TON</div>
       <div style="font-size: 9px; color: #64748b; line-height: 1.3;">
         Игра является виртуальным развлекательным симулятором. Внутриигровая энергия не является платёжным средством.<br>
         Используя терминал «ЦУП», вы соглашаетесь на отправку текста предложения в целях улучшения сервиса (152-ФЗ РФ). Аудиозаписи не сохраняются и не передаются.
@@ -291,6 +356,6 @@
     </footer>
   </div>
 
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>

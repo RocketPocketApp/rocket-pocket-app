@@ -2,25 +2,27 @@
 const tg = window.Telegram ? window.Telegram.WebApp : null;
 const BOT_USERNAME = "TheRocketPocketBot";
 
-// Optional backend URL (used when served locally/via tunnel or ?api= param; zero bot tokens in client JS)
+// Backend API URL (zero bot tokens in frontend JS)
 const urlParams = new URLSearchParams(window.location.search);
 const BACKEND_API_URL = urlParams.get('api') || (
-  ['localhost', '127.0.0.1'].includes(window.location.hostname) || window.location.hostname.endsWith('.pinggy.net')
+  ['localhost', '127.0.0.1'].includes(window.location.hostname)
     ? window.location.origin
-    : ''
+    : 'https://rp.nwtr.net'
 );
 
-// Game State with Persistent Local Storage
+// Game State with Persistent Local Storage + Server Authority Sync
 const DEFAULT_STATE = {
   score: 100,
-  energy: 100,
-  maxEnergy: 100,
+  energy: 500,
+  maxEnergy: 500,
   multitapLvl: 1,
   energyLvl: 1,
   passiveLvl: 0,
   tapsCount: 0,
   invitedCount: 0,
   refEarnedTotal: 0,
+  hasGoldSkin: false,
+  rank: null,
   lastSync: Date.now(),
   claimedTasks: {
     task1: true,
@@ -31,6 +33,8 @@ const DEFAULT_STATE = {
 };
 
 let state = loadState();
+let pendingTaps = 0;
+let isSyncing = false;
 
 // DOM Elements
 const scoreCounter = document.getElementById('score-counter');
@@ -59,7 +63,8 @@ const buyEnergyBtn = document.getElementById('buy-energy');
 const passiveLvlEl = document.getElementById('passive-lvl');
 const passiveCostEl = document.getElementById('passive-cost');
 const buyPassiveBtn = document.getElementById('buy-passive');
-const buyStarsBtn = document.getElementById('buy-stars');
+const goldSkinStatusEl = document.getElementById('gold-skin-status');
+const starsButtons = document.querySelectorAll('[data-stars-item]');
 
 // Crew / Referrals DOM
 const refLinkInput = document.getElementById('ref-link-input');
@@ -68,36 +73,62 @@ const shareRefBtn = document.getElementById('share-ref-btn');
 const invitedCountEl = document.getElementById('invited-count');
 const refEarnedTotalEl = document.getElementById('ref-earned-total');
 
-// Boosts & Actions
+// Boosts & Quick Actions
 const btnAdBoost = document.getElementById('btn-ad-boost');
+const btnOpenShop = document.getElementById('btn-open-shop');
+const btnOpenTop = document.getElementById('btn-open-top');
 const btnSaveScore = document.getElementById('btn-save-score');
+const myRankPill = document.getElementById('my-rank-pill');
 
 // Quests DOM
 const claimTask2Btn = document.getElementById('claim-task-2');
 const claimTask3Btn = document.getElementById('claim-task-3');
 const claimTask4Btn = document.getElementById('claim-task-4');
 
-// Voice / CUP DOM
-
-
-
-
-
+// Leaderboard Modal DOM
+const leaderboardModal = document.getElementById('leaderboard-modal');
+const closeLeaderboardBtn = document.getElementById('close-leaderboard-btn');
+const leaderboardListEl = document.getElementById('leaderboard-list');
+const lbMyRankValEl = document.getElementById('lb-my-rank-val');
 
 function normalizeState(s) {
   if (!s || typeof s !== 'object') s = {};
   s.score = (typeof s.score === 'number' && !isNaN(s.score)) ? s.score : 100;
-  s.energy = (typeof s.energy === 'number' && !isNaN(s.energy)) ? s.energy : 100;
-  s.maxEnergy = (typeof s.maxEnergy === 'number' && !isNaN(s.maxEnergy)) ? s.maxEnergy : 100;
+  s.energy = (typeof s.energy === 'number' && !isNaN(s.energy)) ? s.energy : 500;
+  s.maxEnergy = (typeof s.maxEnergy === 'number' && !isNaN(s.maxEnergy)) ? s.maxEnergy : 500;
   s.multitapLvl = Math.max(1, (typeof s.multitapLvl === 'number' && !isNaN(s.multitapLvl)) ? s.multitapLvl : 1);
   s.energyLvl = Math.max(1, (typeof s.energyLvl === 'number' && !isNaN(s.energyLvl)) ? s.energyLvl : 1);
   s.passiveLvl = Math.max(0, (typeof s.passiveLvl === 'number' && !isNaN(s.passiveLvl)) ? s.passiveLvl : 0);
   s.tapsCount = Math.max(0, (typeof s.tapsCount === 'number' && !isNaN(s.tapsCount)) ? s.tapsCount : 0);
   s.invitedCount = Math.max(0, (typeof s.invitedCount === 'number' && !isNaN(s.invitedCount)) ? s.invitedCount : 0);
   s.refEarnedTotal = Math.max(0, (typeof s.refEarnedTotal === 'number' && !isNaN(s.refEarnedTotal)) ? s.refEarnedTotal : 0);
+  s.hasGoldSkin = Boolean(s.hasGoldSkin);
   s.claimedTasks = (s.claimedTasks && typeof s.claimedTasks === 'object') ? s.claimedTasks : {};
   s.claimedTasks.task1 = true;
   return s;
+}
+
+function applyServerUser(serverUser, rank) {
+  if (!serverUser) return;
+  state.score = typeof serverUser.balance === 'number' ? serverUser.balance : state.score;
+  state.energy = typeof serverUser.energy === 'number' ? serverUser.energy : state.energy;
+  state.maxEnergy = typeof serverUser.max_energy === 'number' ? serverUser.max_energy : state.maxEnergy;
+  state.multitapLvl = serverUser.multitap_level || state.multitapLvl;
+  state.energyLvl = serverUser.energy_level || state.energyLvl;
+  state.passiveLvl = typeof serverUser.passive_level === 'number' ? serverUser.passive_level : state.passiveLvl;
+  state.tapsCount = typeof serverUser.taps_count === 'number' ? serverUser.taps_count : state.tapsCount;
+  state.invitedCount = typeof serverUser.referrals_count === 'number' ? serverUser.referrals_count : state.invitedCount;
+  state.refEarnedTotal = typeof serverUser.ref_earned_total === 'number' ? serverUser.ref_earned_total : state.refEarnedTotal;
+  state.hasGoldSkin = Boolean(serverUser.has_gold_skin);
+  if (serverUser.claimed_tasks) {
+    state.claimedTasks = { ...state.claimedTasks, ...serverUser.claimed_tasks };
+  }
+  if (typeof rank === 'number') {
+    state.rank = rank;
+  }
+  normalizeState(state);
+  saveState();
+  updateUI();
 }
 
 function loadState() {
@@ -146,6 +177,67 @@ function triggerHaptic(type) {
   }
 }
 
+function showNotice(message) {
+  if (tg && tg.showAlert) tg.showAlert(message);
+  else alert(message);
+}
+
+// Backend API Helper
+async function apiPost(path, body) {
+  if (!BACKEND_API_URL || !tg || !tg.initData) return null;
+  const res = await fetch(`${BACKEND_API_URL}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initData: tg.initData, ...body })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+async function fetchUserProfile() {
+  if (!BACKEND_API_URL || !tg || !tg.initData) return;
+  try {
+    const data = await apiPost('/api/user-profile', {});
+    if (data && data.ok) {
+      applyServerUser(data.user, data.rank);
+      if (data.user && data.user.passive_earned_last_session > 0) {
+        showNotice(`🚀 ИИ-Автопилот собрал пока тебя не было: +${data.user.passive_earned_last_session.toLocaleString()} ⚡`);
+      }
+    }
+  } catch (e) {
+    console.warn('Profile sync skipped:', e.message);
+  }
+}
+
+async function flushPendingTaps(showAlertOnDone = false) {
+  if (isSyncing) return;
+  if (!BACKEND_API_URL || !tg || !tg.initData) {
+    if (showAlertOnDone) showNotice("🚀 Прогресс сохранён локально!");
+    return;
+  }
+  const tapsToSync = pendingTaps;
+  if (tapsToSync <= 0 && !showAlertOnDone) return;
+
+  isSyncing = true;
+  pendingTaps = 0;
+  try {
+    const data = await apiPost('/api/sync', { tapsDelta: tapsToSync });
+    if (data && data.ok) {
+      applyServerUser(data.user, data.rank);
+      if (showAlertOnDone) showNotice("🚀 Бортовой журнал синхронизирован с сервером!");
+    }
+  } catch (e) {
+    pendingTaps += tapsToSync;
+    console.warn('Tap sync deferred:', e.message);
+    if (showAlertOnDone) showNotice("⚠️ Сервер временно недоступен, данные сохранены на устройстве.");
+  } finally {
+    isSyncing = false;
+  }
+}
+
 // Telegram Initialization
 function initTelegram() {
   if (tg) {
@@ -164,33 +256,33 @@ function initTelegram() {
       userNameEl.innerText = `${user.first_name || ''} ${user.last_name || ''}`.trim() || 'Пилот';
       userUsernameEl.innerText = user.username ? `@${user.username}` : `ID: ${user.id}`;
       userAvatarEl.innerText = (user.first_name ? user.first_name[0] : '🚀').toUpperCase();
-
-      const myRefLink = `https://t.me/${BOT_USERNAME}?start=ref_${user.id}`;
-      refLinkInput.value = myRefLink;
+      refLinkInput.value = `https://t.me/${BOT_USERNAME}?start=ref_${user.id}`;
     }
 
     tg.BackButton.onClick(() => {
-      switchTab('tab-tap');
+      if (!leaderboardModal.classList.contains('hidden')) {
+        closeLeaderboard();
+      } else {
+        switchTab('tab-tap');
+      }
     });
+
+    fetchUserProfile();
   } else {
     refLinkInput.value = `https://t.me/${BOT_USERNAME}?start=ref_preview`;
+    checkLocalPassiveEarnings();
   }
-
-  checkPassiveEarnings();
 }
 
-function checkPassiveEarnings() {
+function checkLocalPassiveEarnings() {
   if (state.passiveLvl > 0 && state.lastSync) {
     const now = Date.now();
     const secPassed = Math.min(Math.floor((now - state.lastSync) / 1000), 3 * 3600);
-    const earned = Math.floor(secPassed * (state.passiveLvl * 0.033));
+    const earned = Math.floor(secPassed * (state.passiveLvl * (120 / 3600)));
     if (earned > 0) {
       state.score += earned;
       saveState();
-      setTimeout(() => {
-        if (tg) tg.showAlert(`🚀 ИИ-Автопилот собрал пока ты отдыхал: +${earned} ⚡`);
-        else alert(`🚀 ИИ-Автопилот собрал: +${earned} ⚡`);
-      }, 500);
+      setTimeout(() => showNotice(`🚀 ИИ-Автопилот собрал: +${earned} ⚡`), 500);
     }
   }
 }
@@ -204,8 +296,21 @@ function updateUI() {
   multitapDisplay.innerText = `+${state.multitapLvl}`;
   passiveRateDisplay.innerText = `${state.passiveLvl * 120}`;
 
-  const energyPercent = (state.energy / state.maxEnergy) * 100;
+  const energyPercent = (state.energy / Math.max(1, state.maxEnergy)) * 100;
   energyBar.style.width = `${Math.min(100, Math.max(0, energyPercent))}%`;
+
+  if (tapBtn) {
+    tapBtn.classList.toggle('gold-skin', Boolean(state.hasGoldSkin));
+  }
+  if (goldSkinStatusEl) {
+    goldSkinStatusEl.innerText = state.hasGoldSkin ? '✅ Активна (x2 тап)' : 'Telegram Stars';
+  }
+  if (myRankPill) {
+    myRankPill.innerText = state.rank ? `#${state.rank}` : '#—';
+  }
+  if (lbMyRankValEl) {
+    lbMyRankValEl.innerText = state.rank ? `#${state.rank}` : '#—';
+  }
 
   // Upgrades
   multitapLvlEl.innerText = state.multitapLvl;
@@ -298,16 +403,14 @@ tabButtons.forEach(btn => {
 let lastTapTimestamp = 0;
 const MIN_TAP_INTERVAL_MS = 75;
 
-// Tap handling
 function handleTap(e) {
   const now = Date.now();
   if (now - lastTapTimestamp < MIN_TAP_INTERVAL_MS) {
-    return; // Drop autoclicker bursts
+    return;
   }
   lastTapTimestamp = now;
 
   const tapPower = state.multitapLvl;
-
   if (state.energy < tapPower) {
     triggerHaptic('error');
     return;
@@ -316,6 +419,7 @@ function handleTap(e) {
   state.score += tapPower;
   state.energy = Math.max(0, state.energy - tapPower);
   state.tapsCount += 1;
+  pendingTaps += 1;
 
   updateUI();
   triggerHaptic('medium');
@@ -346,9 +450,7 @@ function spawnFloatingNumber(e, text) {
   floatEl.style.top = `${clientY}px`;
   document.body.appendChild(floatEl);
 
-  setTimeout(() => {
-    floatEl.remove();
-  }, 750);
+  setTimeout(() => floatEl.remove(), 750);
 }
 
 tapBtn.addEventListener('pointerdown', (e) => {
@@ -356,7 +458,7 @@ tapBtn.addEventListener('pointerdown', (e) => {
   handleTap(e);
 });
 
-// Energy Regen
+// Energy Regen + Periodic Sync
 setInterval(() => {
   if (state.energy < state.maxEnergy) {
     state.energy = Math.min(state.maxEnergy, state.energy + 2);
@@ -364,94 +466,237 @@ setInterval(() => {
   }
 }, 1200);
 
-// Upgrades
-buyMultitapBtn.addEventListener('click', () => {
-  const cost = getMultitapCost();
-  if (state.score >= cost) {
-    state.score -= cost;
-    state.multitapLvl += 1;
-    triggerHaptic('success');
-    saveState();
-    updateUI();
-  } else {
-    triggerHaptic('error');
+setInterval(() => {
+  if (pendingTaps > 0) {
+    flushPendingTaps(false);
   }
+}, 3000);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && pendingTaps > 0) {
+    flushPendingTaps(false);
+  }
+});
+
+// Server-Authoritative Upgrades
+async function handleUpgrade(upgradeType, localApplyFn) {
+  if (BACKEND_API_URL && tg && tg.initData) {
+    try {
+      await flushPendingTaps(false);
+      const data = await apiPost('/api/buy-upgrade', { upgradeType });
+      if (data && data.ok) {
+        applyServerUser(data.user, data.rank);
+        triggerHaptic('success');
+        return;
+      }
+    } catch (e) {
+      triggerHaptic('error');
+      showNotice(`⚠️ ${e.message}`);
+      return;
+    }
+  }
+  localApplyFn();
+}
+
+buyMultitapBtn.addEventListener('click', () => {
+  handleUpgrade('multitap', () => {
+    const cost = getMultitapCost();
+    if (state.score >= cost) {
+      state.score -= cost;
+      state.multitapLvl += 1;
+      triggerHaptic('success');
+      saveState();
+      updateUI();
+    } else {
+      triggerHaptic('error');
+    }
+  });
 });
 
 buyEnergyBtn.addEventListener('click', () => {
-  const cost = getEnergyCost();
-  if (state.score >= cost) {
-    state.score -= cost;
-    state.energyLvl += 1;
-    state.maxEnergy += 100;
-    state.energy = state.maxEnergy;
-    triggerHaptic('success');
-    saveState();
-    updateUI();
-  } else {
-    triggerHaptic('error');
-  }
+  handleUpgrade('energy', () => {
+    const cost = getEnergyCost();
+    if (state.score >= cost) {
+      state.score -= cost;
+      state.energyLvl += 1;
+      state.maxEnergy += 100;
+      state.energy = state.maxEnergy;
+      triggerHaptic('success');
+      saveState();
+      updateUI();
+    } else {
+      triggerHaptic('error');
+    }
+  });
 });
 
 buyPassiveBtn.addEventListener('click', () => {
-  const cost = getPassiveCost();
-  if (state.score >= cost) {
-    state.score -= cost;
-    state.passiveLvl += 1;
-    triggerHaptic('success');
-    saveState();
-    updateUI();
-  } else {
-    triggerHaptic('error');
-  }
-});
-
-// Stars Demo
-buyStarsBtn.addEventListener('click', () => {
-  triggerHaptic('medium');
-  if (tg) {
-    tg.showConfirm("Купить 'Золотую обшивку' за 50 Telegram Stars?", (confirmed) => {
-      if (confirmed) {
-        state.multitapLvl *= 2;
-        triggerHaptic('success');
-        saveState();
-        updateUI();
-        tg.showAlert("🌟 Золотая обшивка активирована! Сила тапа удвоена!");
-      }
-    });
-  } else {
-    if (confirm("Купить Золотую обшивку за 50 Telegram Stars?")) {
-      state.multitapLvl *= 2;
+  handleUpgrade('passive', () => {
+    const cost = getPassiveCost();
+    if (state.score >= cost) {
+      state.score -= cost;
+      state.passiveLvl += 1;
+      triggerHaptic('success');
       saveState();
       updateUI();
-      alert("🌟 Золотая обшивка активирована!");
+    } else {
+      triggerHaptic('error');
     }
-  }
+  });
 });
+
+// In-App Telegram Stars Purchases
+starsButtons.forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const itemId = btn.dataset.starsItem;
+    triggerHaptic('medium');
+
+    if (!BACKEND_API_URL || !tg || !tg.initData) {
+      showNotice("⭐️ Покупка за Telegram Stars доступна внутри Telegram Mini App (@" + BOT_USERNAME + ").");
+      return;
+    }
+
+    try {
+      const data = await apiPost('/api/create-stars-invoice', { itemId });
+      if (!data || !data.invoiceLink) {
+        showNotice("❌ Не удалось создать счёт оплаты.");
+        return;
+      }
+
+      if (typeof tg.openInvoice === 'function') {
+        tg.openInvoice(data.invoiceLink, async (status) => {
+          if (status === 'paid') {
+            triggerHaptic('success');
+            await fetchUserProfile();
+            showNotice(`🌟 Успешно оплачено! Бонусы «${data.item.title}» уже активированы на корабле!`);
+          } else if (status === 'failed') {
+            triggerHaptic('error');
+            showNotice("❌ Оплата не прошла. Попробуй ещё раз.");
+          }
+        });
+      } else {
+        tg.openTelegramLink(data.invoiceLink);
+      }
+    } catch (e) {
+      triggerHaptic('error');
+      showNotice(`❌ Ошибка оплаты: ${e.message}`);
+    }
+  });
+});
+
+// Quick Shortcuts: Open Stars Shop & Open Leaderboard
+if (btnOpenShop) {
+  btnOpenShop.addEventListener('click', () => {
+    triggerHaptic('light');
+    switchTab('tab-upgrades');
+    const hangar = document.getElementById('stars-hangar-section');
+    if (hangar) {
+      setTimeout(() => hangar.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    }
+  });
+}
+
+function closeLeaderboard() {
+  leaderboardModal.classList.add('hidden');
+  if (tg) {
+    const activeTab = document.querySelector('.tab-btn.active');
+    if (activeTab && activeTab.dataset.tab === 'tab-tap') tg.BackButton.hide();
+  }
+}
+
+async function openLeaderboard() {
+  triggerHaptic('light');
+  leaderboardModal.classList.remove('hidden');
+  if (tg) tg.BackButton.show();
+  leaderboardListEl.innerHTML = '<div class="lb-loading">Загрузка галактического рейтинга...</div>';
+
+  await flushPendingTaps(false);
+
+  try {
+    const res = await fetch(`${BACKEND_API_URL}/api/leaderboard`);
+    const data = await res.json();
+    const list = (data && data.leaderboard) || [];
+    const currentUserId = tg && tg.initDataUnsafe && tg.initDataUnsafe.user ? tg.initDataUnsafe.user.id : null;
+
+    if (!list.length) {
+      leaderboardListEl.innerHTML = '<div class="lb-loading">Рейтинг пока пуст — стань первым пилотом!</div>';
+      return;
+    }
+
+    const medals = ['🥇', '🥈', '🥉'];
+    leaderboardListEl.innerHTML = '';
+
+    list.forEach((pilot) => {
+      const row = document.createElement('div');
+      const isMe = currentUserId && Number(pilot.telegram_id) === Number(currentUserId);
+      row.className = 'lb-row' + (isMe ? ' is-me' : '');
+
+      const left = document.createElement('div');
+      left.className = 'lb-left';
+
+      const rankSpan = document.createElement('span');
+      rankSpan.className = 'lb-rank';
+      rankSpan.innerText = pilot.rank <= 3 ? medals[pilot.rank - 1] : `#${pilot.rank}`;
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'lb-name';
+      nameSpan.innerText = (pilot.has_gold_skin ? '👑 ' : '') + pilot.display_name + (isMe ? ' (Вы)' : '');
+
+      left.appendChild(rankSpan);
+      left.appendChild(nameSpan);
+
+      const scoreSpan = document.createElement('span');
+      scoreSpan.className = 'lb-score';
+      scoreSpan.innerText = `${Number(pilot.balance).toLocaleString()} ⚡`;
+
+      row.appendChild(left);
+      row.appendChild(scoreSpan);
+      leaderboardListEl.appendChild(row);
+    });
+  } catch (e) {
+    leaderboardListEl.innerHTML = '<div class="lb-loading">⚠️ Не удалось загрузить рейтинг с сервера.</div>';
+  }
+}
+
+if (btnOpenTop) btnOpenTop.addEventListener('click', openLeaderboard);
+if (closeLeaderboardBtn) closeLeaderboardBtn.addEventListener('click', closeLeaderboard);
+if (leaderboardModal) {
+  leaderboardModal.addEventListener('click', (e) => {
+    if (e.target === leaderboardModal) closeLeaderboard();
+  });
+}
 
 // Adsgram / Boost
 btnAdBoost.addEventListener('click', () => {
   triggerHaptic('medium');
-  if (window.Adsgram) {
-    const AdController = window.Adsgram.init({ blockId: "int-test" });
-    AdController.show().then(() => {
-      state.energy = state.maxEnergy;
-      state.score += 150;
-      saveState();
-      updateUI();
-      triggerHaptic('success');
-      if (tg) tg.showAlert("📺 Реклама просмотрена! Бак на 100% полон +150 ⚡!");
-    }).catch(() => {
-      state.energy = state.maxEnergy;
-      saveState();
-      updateUI();
-      if (tg) tg.showAlert("⚡ Бак мгновенно заправлен на 100%!");
-    });
-  } else {
+  const completeBoost = async (bonus) => {
+    if (BACKEND_API_URL && tg && tg.initData) {
+      try {
+        const data = await apiPost('/api/ad-boost', { bonus });
+        if (data && data.ok) {
+          applyServerUser(data.user);
+          triggerHaptic('success');
+          showNotice(bonus > 0 ? "📺 Реклама просмотрена! Бак на 100% полон +150 ⚡!" : "⚡ Бак мгновенно заправлен на 100%!");
+          return;
+        }
+      } catch (e) {
+        showNotice(`⏳ ${e.message}`);
+        return;
+      }
+    }
     state.energy = state.maxEnergy;
+    if (bonus > 0) state.score += bonus;
     saveState();
     updateUI();
-    if (tg) tg.showAlert("⚡ Бак мгновенно заправлен на 100%!");
+    triggerHaptic('success');
+    showNotice(bonus > 0 ? "📺 Реклама просмотрена! Бак на 100% полон +150 ⚡!" : "⚡ Бак мгновенно заправлен на 100%!");
+  };
+
+  if (window.Adsgram) {
+    const AdController = window.Adsgram.init({ blockId: "int-test" });
+    AdController.show().then(() => completeBoost(150)).catch(() => completeBoost(0));
+  } else {
+    completeBoost(0);
   }
 });
 
@@ -470,82 +715,83 @@ shareRefBtn.addEventListener('click', () => {
   const shareUrl = refLinkInput.value;
   const shareText = "🚀 Летим со мной в RocketPocket! Залетай в экипаж и забирай стартовый бонус 250 ⚡ энергии!";
   const tgShareUrl = `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}`;
-
   if (tg) tg.openTelegramLink(tgShareUrl);
   else window.open(tgShareUrl, '_blank');
 });
 
 // Tasks
-claimTask2Btn.addEventListener('click', () => {
-  if (state.tapsCount >= 50 && !state.claimedTasks.task2) {
-    state.score += 300;
-    state.claimedTasks.task2 = true;
-    claimTask2Btn.innerText = "Выполнено ✓";
-    claimTask2Btn.classList.add('completed');
-    claimTask2Btn.disabled = true;
-    triggerHaptic('success');
-    saveState();
-    updateUI();
-  } else if (!state.claimedTasks.task2) {
-    const rem = 50 - state.tapsCount;
-    if (tg) tg.showAlert(`Сделай ещё ${rem} тапов по ракете!`);
-  }
-});
-
-claimTask3Btn.addEventListener('click', () => {
-  if ((state.multitapLvl > 1 || state.energyLvl > 1 || state.passiveLvl > 0) && !state.claimedTasks.task3) {
-    state.score += 500;
-    state.claimedTasks.task3 = true;
-    claimTask3Btn.innerText = "Выполнено ✓";
-    claimTask3Btn.classList.add('completed');
-    claimTask3Btn.disabled = true;
-    triggerHaptic('success');
-    saveState();
-    updateUI();
-  } else if (!state.claimedTasks.task3) {
-    if (tg) tg.showAlert("Купи хотя бы одно улучшение во вкладке 'Цех'!");
-  }
-});
-
-claimTask4Btn.addEventListener('click', () => {
-  switchTab('tab-crew');
-});
-
-// Send Log to Backend / Save locally (Zero Bot Tokens in frontend)
-async function sendDataToBot() {
-  triggerHaptic('success');
-  saveState();
-
+async function handleQuestClaim(taskId, reward, localCheckFn) {
   if (BACKEND_API_URL && tg && tg.initData) {
     try {
-      const res = await fetch(`${BACKEND_API_URL}/api/sync`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          initData: tg.initData,
-          score: state.score,
-          multitapLvl: state.multitapLvl,
-          energyLvl: state.energyLvl,
-          passiveLvl: state.passiveLvl
-        })
-      });
-      if (res.ok) {
-        if (tg) tg.showAlert("🚀 Бортовой журнал синхронизирован с сервером!");
+      await flushPendingTaps(false);
+      const data = await apiPost('/api/claim-quest', { taskId });
+      if (data && data.ok) {
+        applyServerUser(data.user, data.rank);
+        triggerHaptic('success');
+        showNotice(`🎁 Награда +${data.reward} ⚡ получена!`);
         return;
       }
     } catch (e) {
-      console.warn('Backend sync unavailable, saved locally:', e);
+      triggerHaptic('warning');
+      showNotice(`⚠️ ${e.message}`);
+      return;
     }
   }
-
-  if (tg && tg.showAlert) {
-    tg.showAlert("🚀 Прогресс сохранён на устройстве! Рейтинг и покупки Stars доступны в меню бота @" + BOT_USERNAME);
-  } else {
-    alert("🚀 Прогресс сохранён!");
-  }
+  localCheckFn();
 }
 
-btnSaveScore.addEventListener('click', sendDataToBot);
+claimTask2Btn.addEventListener('click', () => {
+  if (state.tapsCount < 50 && !state.claimedTasks.task2) {
+    showNotice(`Сделай ещё ${50 - state.tapsCount} тапов по ракете!`);
+    return;
+  }
+  handleQuestClaim('task2', 300, () => {
+    if (state.tapsCount >= 50 && !state.claimedTasks.task2) {
+      state.score += 300;
+      state.claimedTasks.task2 = true;
+      triggerHaptic('success');
+      saveState();
+      updateUI();
+    }
+  });
+});
+
+claimTask3Btn.addEventListener('click', () => {
+  const hasUpgrade = (state.multitapLvl > 1 || state.energyLvl > 1 || state.passiveLvl > 0);
+  if (!hasUpgrade && !state.claimedTasks.task3) {
+    showNotice("Купи хотя бы одно улучшение во вкладке 'Цех'!");
+    return;
+  }
+  handleQuestClaim('task3', 500, () => {
+    if (hasUpgrade && !state.claimedTasks.task3) {
+      state.score += 500;
+      state.claimedTasks.task3 = true;
+      triggerHaptic('success');
+      saveState();
+      updateUI();
+    }
+  });
+});
+
+claimTask4Btn.addEventListener('click', () => {
+  if (state.invitedCount >= 1 && !state.claimedTasks.task4) {
+    handleQuestClaim('task4', 1000, () => {
+      state.score += 1000;
+      state.claimedTasks.task4 = true;
+      triggerHaptic('success');
+      saveState();
+      updateUI();
+    });
+  } else {
+    switchTab('tab-crew');
+  }
+});
+
+// Sync Button
+btnSaveScore.addEventListener('click', () => {
+  triggerHaptic('success');
+  flushPendingTaps(true);
+});
 
 // -------------------------------------------------------------
 // Idea Terminal / CUP Module (100% Legal & Safe - Plain Text)
@@ -559,7 +805,6 @@ const dictateText = document.getElementById('dictate-text');
 const submitIdeaBtn = document.getElementById('submit-idea-btn');
 const tagChips = document.querySelectorAll('.tag-chip');
 
-// Tag chip selection
 if (tagChips) {
   tagChips.forEach(chip => {
     chip.addEventListener('click', () => {
@@ -571,15 +816,12 @@ if (tagChips) {
   });
 }
 
-// Live character counter
 if (ideaTextarea) {
   ideaTextarea.addEventListener('input', () => {
-    const len = ideaTextarea.value.length;
-    charCounter.innerText = len + " / 350";
+    charCounter.innerText = `${ideaTextarea.value.length} / 350`;
   });
 }
 
-// Voice-to-Text Dictation (Directly into textarea, NO audio stored or sent)
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognition = null;
 let isDictating = false;
@@ -600,17 +842,11 @@ if (SpeechRecognition) {
           }
         }
       }
-      charCounter.innerText = ideaTextarea.value.length + " / 350";
+      charCounter.innerText = `${ideaTextarea.value.length} / 350`;
     };
 
-    recognition.onerror = (e) => {
-      console.warn('Speech recognition status:', e.error);
-      stopDictation();
-    };
-
-    recognition.onend = () => {
-      if (isDictating) stopDictation();
-    };
+    recognition.onerror = () => stopDictation();
+    recognition.onend = () => { if (isDictating) stopDictation(); };
   } catch (e) {
     console.error('Speech recognition init error:', e);
   }
@@ -618,8 +854,7 @@ if (SpeechRecognition) {
 
 function startDictation() {
   if (!recognition) {
-    if (tg) tg.showAlert("Голосовой ввод не поддерживается данным браузером. Ты можешь напечатать идею текстом!");
-    else alert("Голосовой ввод не поддерживается. Введи текст вручную!");
+    showNotice("Голосовой ввод не поддерживается данным браузером. Ты можешь напечатать идею текстом!");
     return;
   }
   try {
@@ -630,7 +865,6 @@ function startDictation() {
     dictateText.innerText = "Слушаю...";
     triggerHaptic('heavy');
   } catch (e) {
-    console.error(e);
     stopDictation();
   }
 }
@@ -638,7 +872,7 @@ function startDictation() {
 function stopDictation() {
   isDictating = false;
   if (recognition) {
-    try { recognition.stop(); } catch(e) {}
+    try { recognition.stop(); } catch (e) {}
   }
   dictateBtn.classList.remove('is-recording');
   dictateIcon.innerText = "🎙";
@@ -653,7 +887,6 @@ if (dictateBtn) {
   });
 }
 
-// Submit Idea (Clean, anonymized text payload)
 let lastFeedbackSubmit = 0;
 
 if (submitIdeaBtn) {
@@ -661,45 +894,26 @@ if (submitIdeaBtn) {
     const rawText = ideaTextarea.value.trim();
     if (!rawText) {
       triggerHaptic('error');
-      if (tg) tg.showAlert("Сначала напиши или надиктуй свою идею!");
-      else alert("Сначала напиши или надиктуй свою идею!");
+      showNotice("Сначала напиши или надиктуй свою идею!");
       return;
     }
 
     const now = Date.now();
     if (now - lastFeedbackSubmit < 5000) {
-      if (tg) tg.showAlert("Подожди несколько секунд перед отправкой следующего донесения!");
+      showNotice("Подожди несколько секунд перед отправкой следующего донесения!");
       return;
     }
     lastFeedbackSubmit = now;
 
     if (isDictating) stopDictation();
 
-    // Reward player +100 energy
-    state.score += 100;
-    saveState();
-    updateUI();
-    triggerHaptic('success');
-
-    // Clean, escaped content
-    const sanitizedText = rawText.replace(/[<>&]/g, (c) => {
-      return {'<': '&lt;', '>': '&gt;', '&': '&amp;'}[c];
-    });
-
-    try {
-      const savedIdeas = JSON.parse(localStorage.getItem('rp_ideas') || '[]');
-      savedIdeas.push({ tag: selectedTag, text: sanitizedText, createdAt: Date.now() });
-      localStorage.setItem('rp_ideas', JSON.stringify(savedIdeas.slice(-20)));
-    } catch (e) {
-      console.warn(e);
-    }
-
     let sentToBackend = false;
     if (BACKEND_API_URL && tg && tg.initData) {
       try {
         const formData = new FormData();
         formData.append('initData', tg.initData);
-        formData.append('text', `[#${selectedTag}] ${sanitizedText}`);
+        formData.append('tag', selectedTag);
+        formData.append('text', rawText);
         const resp = await fetch(`${BACKEND_API_URL}/api/submit-feedback`, {
           method: 'POST',
           body: formData
@@ -712,11 +926,13 @@ if (submitIdeaBtn) {
 
     ideaTextarea.value = '';
     charCounter.innerText = '0 / 350';
-    const msg = sentToBackend
-      ? "🛰 Донесение доставлено в Штаб! Тебе начислено +100 ⚡ энергии на баланс."
-      : "🛰 Донесение записано в бортовой журнал ЦУП! Тебе начислено +100 ⚡ энергии на баланс.";
-    if (tg) tg.showAlert(msg);
-    else alert(msg);
+    triggerHaptic('success');
+
+    if (sentToBackend) {
+      showNotice("🛰 Донесение доставлено в Штаб! Спасибо за идею для RocketPocket.");
+    } else {
+      showNotice("🛰 Донесение сохранено в бортовой журнал ЦУП!");
+    }
   });
 }
 

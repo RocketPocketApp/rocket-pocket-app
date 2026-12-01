@@ -1,6 +1,6 @@
+import html
 import json
 import logging
-import os
 import sys
 import time
 from typing import Optional
@@ -16,10 +16,9 @@ if sys.platform == "win32":
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("tg_bot")
 
-from config import BOT_TOKEN, ADMIN_BOT_TOKEN, ADMIN_CHAT_ID, WEB_APP_URL
+from config import BOT_TOKEN, WEB_APP_URL
 import database
 
-API_BASE = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
 class TelegramBotClient:
     def __init__(self, token: str, web_app_url: str):
@@ -29,13 +28,13 @@ class TelegramBotClient:
         self.client = httpx2.Client(timeout=30.0)
 
     def set_menu_button(self, url: str) -> bool:
-        """Sets the Menu Button (left bottom corner) to open Mini App"""
+        """Sets the Menu Button (left bottom corner) to open Mini App."""
         try:
             payload = {
                 "menu_button": {
                     "type": "web_app",
                     "text": "Играть 🚀",
-                    "web_app": {"url": url}
+                    "web_app": {"url": url},
                 }
             }
             res = self.client.post(f"{self.api_base}/setChatMenuButton", json=payload)
@@ -51,7 +50,7 @@ class TelegramBotClient:
             payload = {
                 "chat_id": chat_id,
                 "text": text,
-                "parse_mode": "HTML"
+                "parse_mode": "HTML",
             }
             if reply_markup:
                 payload["reply_markup"] = reply_markup
@@ -63,29 +62,33 @@ class TelegramBotClient:
 
     def answer_callback_query(self, callback_query_id: str, text: str = ""):
         try:
-            self.client.post(f"{self.api_base}/answerCallbackQuery", json={
-                "callback_query_id": callback_query_id,
-                "text": text
-            })
+            self.client.post(
+                f"{self.api_base}/answerCallbackQuery",
+                json={"callback_query_id": callback_query_id, "text": text},
+            )
         except Exception as e:
             logger.error(f"Error answering callback: {e}")
 
-    def create_invoice_link(self, title: str, description: str, payload: str, stars: int) -> Optional[str]:
+    def create_invoice_link(
+        self, title: str, description: str, payload: str, stars: int
+    ) -> Optional[str]:
         """Creates a native Telegram Stars invoice link."""
         try:
-            res = self.client.post(f"{self.api_base}/createInvoiceLink", json={
-                "title": title,
-                "description": description,
-                "payload": payload,
-                "currency": "XTR",
-                "prices": [{"label": title, "amount": stars}]
-            })
+            res = self.client.post(
+                f"{self.api_base}/createInvoiceLink",
+                json={
+                    "title": title,
+                    "description": description,
+                    "payload": payload,
+                    "currency": "XTR",
+                    "prices": [{"label": title, "amount": stars}],
+                },
+            )
             data = res.json()
             if data.get("ok"):
                 return data["result"]
-            else:
-                logger.error(f"createInvoiceLink failed: {data}")
-                return None
+            logger.error(f"createInvoiceLink failed: {data}")
+            return None
         except Exception as e:
             logger.error(f"Error creating invoice link: {e}")
             return None
@@ -97,12 +100,24 @@ class TelegramBotClient:
             pcq_id = pcq["id"]
             user = pcq.get("from", {})
             total_amount = pcq.get("total_amount", 0)
-            logger.info(f"Received pre_checkout_query {pcq_id} for {total_amount} Stars from {user.get('id')}")
+            payload = pcq.get("invoice_payload", "")
+
+            item_id = None
+            if payload.startswith("item:"):
+                parts = payload.split(":")
+                if len(parts) >= 2:
+                    item_id = parts[1]
+
+            item = database.STARS_CATALOG.get(item_id)
+            is_valid = bool(item and total_amount == item["stars"])
+            logger.info(
+                f"pre_checkout_query {pcq_id}: user={user.get('id')} item={item_id} amount={total_amount} valid={is_valid}"
+            )
             try:
-                self.client.post(f"{self.api_base}/answerPreCheckoutQuery", json={
-                    "pre_checkout_query_id": pcq_id,
-                    "ok": True
-                })
+                body = {"pre_checkout_query_id": pcq_id, "ok": is_valid}
+                if not is_valid:
+                    body["error_message"] = "Некорректный товар или сумма платежа."
+                self.client.post(f"{self.api_base}/answerPreCheckoutQuery", json=body)
             except Exception as e:
                 logger.error(f"Error answering pre_checkout_query: {e}")
             return
@@ -113,6 +128,7 @@ class TelegramBotClient:
             chat_id = msg["chat"]["id"]
             user = msg.get("from", {})
             first_name = user.get("first_name", "Пилот")
+            safe_name = html.escape(first_name)
             username = user.get("username", "")
 
             # A. Successful Payment Handler
@@ -128,10 +144,9 @@ class TelegramBotClient:
                     if len(parts) >= 2:
                         item_id = parts[1]
 
-                # Atomic record & perk unlock in database
                 result = database.process_stars_purchase(chat_id, charge_id, item_id, total_stars)
                 item_info = database.STARS_CATALOG.get(item_id, {})
-                item_title = item_info.get("title", "Космический набор")
+                item_title = html.escape(item_info.get("title", "Космический набор"))
 
                 logger.info(f"Processed Stars payment from {chat_id}: {result}")
 
@@ -139,8 +154,8 @@ class TelegramBotClient:
                     f"🌟 <b>ОПЛАТА УСПЕШНО ЗАВЕРШЕНА!</b>\n\n"
                     f"Приобретено: <b>{item_title}</b>\n"
                     f"Списано: <b>{total_stars} Telegram Stars ⭐️</b>\n"
-                    f"Код транзакции: <code>{charge_id}</code>\n\n"
-                    f"🚀 <i>Все бонусы и улучшения уже мгновенно активированы на твоем корабле! Открывай игру и жми на полную!</i>"
+                    f"Код транзакции: <code>{html.escape(charge_id)}</code>\n\n"
+                    f"🚀 <i>Все бонусы уже начислены на твой корабль! Открой приложение и зацени обновление.</i>"
                 )
                 self.send_message(chat_id, congrats)
                 return
@@ -148,19 +163,19 @@ class TelegramBotClient:
             # B. Web App Data
             if "web_app_data" in msg:
                 raw_data = msg["web_app_data"].get("data", "{}")
-                logger.info(f"Received web_app_data from {first_name}: {raw_data}")
+                logger.info(f"Received web_app_data from {chat_id}")
                 try:
                     data = json.loads(raw_data)
                     score = data.get("score", 0)
                     taps = data.get("taps", 0)
                     response_text = (
-                        f"🎉 <b>Бортовой журнал обновлен, {first_name}!</b>\n\n"
+                        f"🎉 <b>Бортовой журнал обновлен, {safe_name}!</b>\n\n"
                         f"⚡ Баланс энергии: <b>{score}</b>\n"
                         f"🎯 Тапов: <b>{taps}</b>\n\n"
                         f"✅ <i>Синхронизация завершена успешно!</i>"
                     )
                 except Exception:
-                    response_text = f"✅ Данные приняты: <code>{raw_data}</code>"
+                    response_text = f"✅ Данные приняты: <code>{html.escape(raw_data)}</code>"
 
                 self.send_message(chat_id, response_text)
                 return
@@ -168,7 +183,6 @@ class TelegramBotClient:
             # C. Text commands
             text = msg.get("text", "")
 
-            # Referral parsing: /start ref_123456
             referrer_id = None
             if text.startswith("/start ref_"):
                 try:
@@ -177,38 +191,26 @@ class TelegramBotClient:
                 except Exception:
                     referrer_id = None
 
-            # Register or update user in SQLite DB
             db_user = database.get_or_create_user(chat_id, first_name, username, referrer_id)
             user_rank = database.get_user_rank(chat_id)
 
             if text.startswith("/start"):
                 welcome_text = (
-                    f"👋 Салют, Пилот <b>{first_name}</b>!\n\n"
+                    f"👋 Салют, Пилот <b>{safe_name}</b>!\n\n"
                     f"Добро пожаловать на борт <b>RocketPocket</b>! 🚀\n\n"
                     f"📊 <b>Твой статус:</b>\n"
-                    f"⚡ Баланс: <b>{db_user['balance']}</b>\n"
+                    f"⚡ Баланс: <b>{db_user['balance']:,}</b>\n"
                     f"🏆 Место в галактическом рейтинге: <b>#{user_rank}</b>\n"
                     f"👥 Экипаж: <b>{db_user['referrals_count']} пилотов</b>\n\n"
                     f"✨ <i>Собирай космическую энергию, прокачивай ракету и соревнуйся с друзьями!</i>"
                 )
                 markup = {
                     "inline_keyboard": [
+                        [{"text": "🚀 Запустить RocketPocket", "web_app": {"url": self.web_app_url}}],
                         [
-                            {
-                                "text": "🚀 Запустить RocketPocket",
-                                "web_app": {"url": self.web_app_url}
-                            }
+                            {"text": "⭐️ Магазин Stars", "callback_data": "stars_shop"},
+                            {"text": "🏆 Топ Пилотов", "callback_data": "leaderboard"},
                         ],
-                        [
-                            {
-                                "text": "⭐️ Магазин Stars",
-                                "callback_data": "stars_shop"
-                            },
-                            {
-                                "text": "🏆 Топ Пилотов",
-                                "callback_data": "leaderboard"
-                            }
-                        ]
                     ]
                 }
                 self.send_message(chat_id, welcome_text, reply_markup=markup)
@@ -225,7 +227,7 @@ class TelegramBotClient:
                     "• <b>/start</b> — Главное меню и запуск Mini App\n"
                     "• <b>/shop</b> — Звездный магазин улучшений за Telegram Stars\n"
                     "• <b>/top</b> — Галактический рейтинг пилотов\n"
-                    "• Нажми <b>«Играть»</b> внизу экрана для быстрого запуска!"
+                    "• Магазин Stars и Топ лидеров также доступны прямо внутри игры!"
                 )
                 self.send_message(chat_id, help_text)
 
@@ -254,7 +256,7 @@ class TelegramBotClient:
                         title=item["title"],
                         description=item["description"],
                         payload=payload,
-                        stars=item["stars"]
+                        stars=item["stars"],
                     )
                     if invoice_link:
                         markup = {
@@ -263,37 +265,37 @@ class TelegramBotClient:
                             ]
                         }
                         self.send_message(
-                            chat_id, 
+                            chat_id,
                             f"🚀 <b>Счет на оплату сформирован:</b>\n\n"
-                            f"<b>{item['title']}</b>\n"
-                            f"{item['description']}\n\n"
+                            f"<b>{html.escape(item['title'])}</b>\n"
+                            f"{html.escape(item['description'])}\n\n"
                             f"Стоимость: <b>{item['stars']} Telegram Stars ⭐️</b>\n"
                             f"<i>Нажми кнопку ниже для мгновенной оплаты через Telegram:</i>",
-                            reply_markup=markup
+                            reply_markup=markup,
                         )
 
     def send_stars_shop(self, chat_id: int):
-        shop_text = (
-            "⭐️ <b>КОСМИЧЕСКИЙ АНГАР: TELEGRAM STARS</b> ⭐️\n\n"
-            "Улучши свой корабль и получи преимущество в гонке пилотов:\n\n"
-            "1. 🌟 <b>Стартовый набор Первопроходца</b> (50 ⭐️)\n"
-            "   • +5,000 ⚡ энергии\n"
-            "   • Золотая обшивка ракеты\n"
-            "   • Сила тапа x2\n\n"
-            "2. ⚡ <b>Плазменный Супер-Заряд</b> (25 ⭐️)\n"
-            "   • Мгновенно 100% бак + 2,500 ⚡ энергии\n\n"
-            "3. 🤖 <b>Космический Автопилот PRO</b> (100 ⭐️)\n"
-            "   • +1,200 ⚡/час к пассивному доходу навсегда\n\n"
-            "👇 <i>Выбери набор для мгновенного получения:</i>"
-        )
-        markup = {
-            "inline_keyboard": [
-                [{"text": "🌟 Набор Первопроходца (50 ⭐️)", "callback_data": "buy_stars:starter_pack"}],
-                [{"text": "⚡ Супер-Заряд (25 ⭐️)", "callback_data": "buy_stars:plasma_overcharge"}],
-                [{"text": "🤖 Автопилот PRO (100 ⭐️)", "callback_data": "buy_stars:autopilot_pro"}]
-            ]
-        }
-        self.send_message(chat_id, shop_text, reply_markup=markup)
+        items = list(database.STARS_CATALOG.values())
+        lines = [
+            "⭐️ <b>КОСМИЧЕСКИЙ АНГАР: TELEGRAM STARS</b> ⭐️\n",
+            "Улучши свой корабль и получи преимущество в гонке пилотов:\n",
+        ]
+        buttons = []
+        for idx, item in enumerate(items, 1):
+            lines.append(
+                f"{idx}. <b>{html.escape(item['title'])}</b> ({item['stars']} ⭐️)\n"
+                f"   • {html.escape(item['description'])}\n"
+            )
+            buttons.append(
+                [
+                    {
+                        "text": f"{item['short_title']} ({item['stars']} ⭐️)",
+                        "callback_data": f"buy_stars:{item['id']}",
+                    }
+                ]
+            )
+        lines.append("👇 <i>Выбери набор (или открой магазин прямо внутри Mini App):</i>")
+        self.send_message(chat_id, "\n".join(lines), reply_markup={"inline_keyboard": buttons})
 
     def send_leaderboard(self, chat_id: int):
         top_pilots = database.get_leaderboard(10)
@@ -304,16 +306,15 @@ class TelegramBotClient:
 
         for idx, pilot in enumerate(top_pilots):
             badge = "👑 " if pilot.get("has_gold_skin") else ""
-            medal = medals[idx] if idx < len(medals) else f"#{idx+1}"
-            lb_text += f"{medal} {badge}<b>{pilot['display_name']}</b>: {pilot['balance']:,} ⚡\n"
+            medal = medals[idx] if idx < len(medals) else f"#{idx + 1}"
+            safe_display = html.escape(pilot["display_name"])
+            lb_text += f"{medal} {badge}<b>{safe_display}</b>: {pilot['balance']:,} ⚡\n"
 
         lb_text += f"\n━━━━━━━━━━━━━━━\n📍 <b>Твое текущее место:</b> #{user_rank}\n"
         lb_text += "🚀 <i>Тапай и прокачивай модули, чтобы подняться на вершину!</i>"
 
         markup = {
-            "inline_keyboard": [
-                [{"text": "🚀 Играть сейчас", "web_app": {"url": self.web_app_url}}]
-            ]
+            "inline_keyboard": [[{"text": "🚀 Играть сейчас", "web_app": {"url": self.web_app_url}}]]
         }
         self.send_message(chat_id, lb_text, reply_markup=markup)
 
@@ -325,7 +326,7 @@ class TelegramBotClient:
                 res = self.client.get(
                     f"{self.api_base}/getUpdates",
                     params={"offset": offset, "timeout": 20},
-                    timeout=25.0
+                    timeout=25.0,
                 )
                 if res.status_code == 200:
                     data = res.json()
@@ -338,3 +339,8 @@ class TelegramBotClient:
             except Exception as e:
                 logger.error(f"Polling error: {e}")
                 time.sleep(2)
+
+
+if __name__ == "__main__":
+    bot = TelegramBotClient(BOT_TOKEN, WEB_APP_URL)
+    bot.start_polling()
