@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+  <title>RocketPocket</title>
+  <!-- Telegram Web App JS SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Adsgram SDK (Official Telegram Ads Network) -->
+  <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="app" class="app-container">
+    <!-- Header / User Info -->
+    <header class="header">
+      <div class="user-profile">
+        <div class="avatar" id="user-avatar">🚀</div>
+        <div class="user-meta">
+          <div class="user-name" id="user-name">Пилот</div>
+          <div class="user-status" id="user-username">@pilot</div>
+        </div>
+      </div>
+      <div class="stats-pills">
+        <div class="pill passive-pill" title="Пассивный доход в час">
+          <span>⚙️</span> <span id="passive-rate-display">0</span>/ч
+        </div>
+      </div>
+    </header>
+
+    <!-- Navigation Bar (5 Tabs) -->
+    <nav class="nav-tabs">
+      <button class="tab-btn active" data-tab="tab-tap">
+        <span class="tab-icon">🚀</span>
+        <span>Ракета</span>
+      </button>
+      <button class="tab-btn" data-tab="tab-upgrades">
+        <span class="tab-icon">⚡</span>
+        <span>Цех</span>
+      </button>
+      <button class="tab-btn" data-tab="tab-crew">
+        <span class="tab-icon">👥</span>
+        <span>Экипаж</span>
+      </button>
+      <button class="tab-btn" data-tab="tab-tasks">
+        <span class="tab-icon">🎁</span>
+        <span>Квесты</span>
+      </button>
+      <button class="tab-btn" data-tab="tab-voice">
+        <span class="tab-icon">🎙</span>
+        <span>ЦУП</span>
+      </button>
+    </nav>
+
+    <!-- TAB 1: ROCKET / CLICKER -->
+    <main class="tab-content active" id="tab-tap">
+      <div class="score-card">
+        <span class="score-label">ЭНЕРГИЯ РАКЕТЫ</span>
+        <div class="score-value">
+          <span class="coin-icon">⚡</span>
+          <span id="score-counter">0</span>
+        </div>
+        <div class="stats-row">
+          <span>Тап: <b id="multitap-display">+1</b></span>
+          <span>Вместимость: <b id="max-energy-display">100</b></span>
+        </div>
+        <div class="energy-bar-container">
+          <div class="energy-bar" id="energy-bar" style="width: 100%;"></div>
+        </div>
+        <div class="energy-meta">
+          <span>Запас: <b id="energy-val">100</b> / <span id="energy-max-val">100</span></span>
+          <span id="recharge-badge">⚡ Восстановление</span>
+        </div>
+      </div>
+
+      <div class="tap-zone-wrapper">
+        <button id="tap-button" class="tap-circle" aria-label="Тапнуть ракету">
+          <span class="tap-symbol">🚀</span>
+        </button>
+      </div>
+
+      <!-- Quick Boosters Strip -->
+      <div class="boost-strip">
+        <button id="btn-ad-boost" class="boost-btn">
+          <span class="boost-icon">📺</span>
+          <div class="boost-info">
+            <span class="boost-title">Полный бак</span>
+            <span class="boost-sub">Реклама (Adsgram)</span>
+          </div>
+          <span class="boost-tag">FREE</span>
+        </button>
+
+        <button id="btn-save-score" class="boost-btn sync-btn">
+          <span class="boost-icon">📡</span>
+          <div class="boost-info">
+            <span class="boost-title">Бортовой журнал</span>
+            <span class="boost-sub">Отправить в чат</span>
+          </div>
+          <span class="boost-tag">SYNC</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- TAB 2: UPGRADES / SHOP -->
+    <main class="tab-content" id="tab-upgrades">
+      <div class="section-header">
+        <h3>Цех модернизации</h3>
+        <p class="subtitle">Улучшай модули ракеты для сверхсветовой скорости</p>
+      </div>
+
+      <div class="upgrade-list">
+        <!-- Upgrade 1: Multitap -->
+        <div class="upgrade-card" id="upg-multitap">
+          <div class="upgrade-icon">🔥</div>
+          <div class="upgrade-details">
+            <div class="upgrade-name">Ионный ускоритель</div>
+            <div class="upgrade-effect">+1 к энергии за каждый тап</div>
+            <div class="upgrade-level">Уровень <span id="multitap-lvl">1</span></div>
+          </div>
+          <button class="btn-buy" id="buy-multitap">
+            <span>⚡ <span id="multitap-cost">100</span></span>
+          </button>
+        </div>
+
+        <!-- Upgrade 2: Tank Capacity -->
+        <div class="upgrade-card" id="upg-energy">
+          <div class="upgrade-icon">🔋</div>
+          <div class="upgrade-details">
+            <div class="upgrade-name">Плазменный бак</div>
+            <div class="upgrade-effect">+100 к максимальной энергии</div>
+            <div class="upgrade-level">Уровень <span id="energy-lvl">1</span></div>
+          </div>
+          <button class="btn-buy" id="buy-energy">
+            <span>⚡ <span id="energy-cost">150</span></span>
+          </button>
+        </div>
+
+        <!-- Upgrade 3: Auto Miner / Passive -->
+        <div class="upgrade-card" id="upg-passive">
+          <div class="upgrade-icon">🤖</div>
+          <div class="upgrade-details">
+            <div class="upgrade-name">ИИ-Автопилот</div>
+            <div class="upgrade-effect">+120 ⚡ в час пассивно (до 3 часов)</div>
+            <div class="upgrade-level">Уровень <span id="passive-lvl">0</span></div>
+          </div>
+          <button class="btn-buy" id="buy-passive">
+            <span>⚡ <span id="passive-cost">250</span></span>
+          </button>
+        </div>
+
+        <!-- Upgrade 4: Telegram Stars Skin -->
+        <div class="upgrade-card premium-card" id="upg-stars-skin">
+          <div class="upgrade-icon">⭐</div>
+          <div class="upgrade-details">
+            <div class="upgrade-name">Золотая обшивка</div>
+            <div class="upgrade-effect">Премиум-дизайн и x2 ко всем тапам</div>
+            <div class="upgrade-level">Telegram Stars</div>
+          </div>
+          <button class="btn-buy btn-stars" id="buy-stars">
+            <span>⭐ 50 Stars</span>
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 3: CREW / REFERRALS -->
+    <main class="tab-content" id="tab-crew">
+      <div class="crew-hero">
+        <div class="crew-icon">🛸</div>
+        <h3>Звёздный Экипаж</h3>
+        <p class="crew-desc">Приглашай друзей и строй космический флот! Получай <b>+250 ⚡</b> за каждого пилота и <b>10%</b> от всей собранной ими энергии.</p>
+      </div>
+
+      <div class="ref-link-box">
+        <span class="ref-label">Твоя бортовая реферальная ссылка:</span>
+        <div class="ref-input-group">
+          <input type="text" id="ref-link-input" readonly value="https://t.me/TheRocketPocketBot?start=ref">
+          <button id="copy-ref-btn" class="btn-copy">Копия</button>
+        </div>
+      </div>
+
+      <button id="share-ref-btn" class="btn btn-primary btn-share">
+        🚀 Пригласить друга в Telegram
+      </button>
+
+      <div class="crew-stats">
+        <div class="stat-box">
+          <span class="stat-num" id="invited-count">0</span>
+          <span class="stat-name">Пилотов в экипаже</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-num" id="ref-earned-total">0</span>
+          <span class="stat-name">⚡ Заработано бонусов</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 4: TASKS / QUESTS -->
+    <main class="tab-content" id="tab-tasks">
+      <div class="section-header">
+        <h3>Орбитальные миссии</h3>
+        <p class="subtitle">Выполняй задания штаба и получай мгновенные награды</p>
+      </div>
+
+      <div class="tasks-container">
+        <div class="task-card" id="task-1">
+          <div class="task-info">
+            <div class="task-title">Старт карьеры пилота</div>
+            <div class="task-reward">+100 ⚡</div>
+          </div>
+          <button class="task-btn completed" disabled>Выполнено ✓</button>
+        </div>
+
+        <div class="task-card" id="task-2">
+          <div class="task-info">
+            <div class="task-title">Сделай 50 ускорений ракеты</div>
+            <div class="task-reward">+300 ⚡</div>
+          </div>
+          <button class="task-btn" id="claim-task-2">Забрать</button>
+        </div>
+
+        <div class="task-card" id="task-3">
+          <div class="task-info">
+            <div class="task-title">Установи первый модуль в Цехе</div>
+            <div class="task-reward">+500 ⚡</div>
+          </div>
+          <button class="task-btn" id="claim-task-3">Забрать</button>
+        </div>
+
+        <div class="task-card" id="task-4">
+          <div class="task-info">
+            <div class="task-title">Пригласи первого друга в экипаж</div>
+            <div class="task-reward">+1,000 ⚡</div>
+          </div>
+          <button class="task-btn" id="claim-task-4">Выполнить</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 5: IDEA HEADQUARTERS / CUP (100% LEGAL & SAFE) -->
+    <main class="tab-content" id="tab-voice">
+      <div class="cup-card">
+        <div class="cup-badge">ШТАБ РАЗРАБОТКИ</div>
+        <h3>Центр Управления Полётами</h3>
+        <p class="cup-desc">
+          Поделись идеей по улучшению RocketPocket! Выбирай категорию, пиши или надиктовывай предложение. Штаб изучает каждое донесение.
+        </p>
+
+        <!-- Category Tags -->
+        <div class="idea-tags">
+          <button class="tag-chip active" data-tag="Геймплей">🚀 Геймплей</button>
+          <button class="tag-chip" data-tag="Лидерборд">🏆 Лидерборд</button>
+          <button class="tag-chip" data-tag="PvP/Кланы">⚔️ Кланы</button>
+          <button class="tag-chip" data-tag="Скины">🎨 Скины</button>
+          <button class="tag-chip" data-tag="Баланс">⚡ Баланс</button>
+        </div>
+
+        <!-- Text Input & Voice-to-Text Area -->
+        <div class="idea-input-box">
+          <textarea id="idea-textarea" maxlength="350" placeholder="Опиши идею... (например: добавьте совместные полеты на Марс или клановые войны)"></textarea>
+          <div class="idea-input-footer">
+            <button id="dictate-btn" class="btn-dictate" type="button" title="Надиктовать голосом в текст">
+              <span id="dictate-icon">🎙</span>
+              <span id="dictate-text">Голосовой ввод</span>
+            </button>
+            <span id="char-counter" class="char-counter">0 / 350</span>
+          </div>
+        </div>
+
+        <!-- Submit Button -->
+        <button id="submit-idea-btn" class="btn btn-primary btn-submit-idea">
+          📡 Отправить донесение в Штаб
+        </button>
+
+        <div class="cup-reward-note">
+          <span>🎁 Награда за донесение: <b>+100 ⚡ энергии</b> на баланс</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- Legal & Security Compliance Footer -->
+    <footer class="footer">
+      <div style="margin-bottom: 4px;">RocketPocket v2.0 • Powered by Telegram WebApp & TON</div>
+      <div style="font-size: 9px; color: #64748b; line-height: 1.3;">
+        Игра является виртуальным развлекательным симулятором. Внутриигровая энергия не является платёжным средством.<br>
+        Используя терминал «ЦУП», вы соглашаетесь на отправку текста предложения в целях улучшения сервиса (152-ФЗ РФ). Аудиозаписи не сохраняются и не передаются.
+      </div>
+    </footer>
+  </div>
+
+  <script src="app.js?v=10"></script>
+</body>
+</html>

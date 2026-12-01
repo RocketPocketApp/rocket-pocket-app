@@ -1,0 +1,16 @@
+# Environment & secrets
+.env
+*.log
+__pycache__/
+*.pyc
+
+# Database
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Local tunnels & overnight reports
+tunnel.log
+cloudflared.log
+overnight_summary.md
