@@ -555,10 +555,10 @@ body {
   width: 100%;
 }
 
-/* Bottom 3-Card Action Row on Tab 1 (Guaranteed 1-row fit) */
+/* Bottom Action Row on Tab 1 (2 balanced columns while Adsgram is paused) */
 .action-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   flex-shrink: 0;
   padding-bottom: 4px;
