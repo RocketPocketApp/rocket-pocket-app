@@ -16,7 +16,7 @@ if sys.platform == "win32":
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("tg_bot")
 
-from config import BOT_TOKEN, WEB_APP_URL
+from config import ADMIN_CHAT_ID, BOT_TOKEN, WEB_APP_URL
 import database
 
 
@@ -181,7 +181,8 @@ class TelegramBotClient:
                 return
 
             # C. Text commands
-            text = msg.get("text", "")
+            text = (msg.get("text") or "").strip()
+            sender_id = (msg.get("from") or {}).get("id")
 
             referrer_id = None
             if text.startswith("/start ref_"):
@@ -221,6 +222,9 @@ class TelegramBotClient:
             elif text.startswith("/top") or text.startswith("/leaderboard"):
                 self.send_leaderboard(chat_id)
 
+            elif text.startswith("/stats") and self._is_admin(chat_id, sender_id):
+                self.send_admin_stats(chat_id)
+
             elif text.startswith("/help"):
                 help_text = (
                     "ℹ️ <b>Управление RocketPocket:</b>\n\n"
@@ -229,6 +233,8 @@ class TelegramBotClient:
                     "• <b>/top</b> — Галактический рейтинг пилотов\n"
                     "• Магазин Stars и Топ лидеров также доступны прямо внутри игры!"
                 )
+                if self._is_admin(chat_id, sender_id):
+                    help_text += "\n• <b>/stats</b> — Сводка по игрокам (админ)"
                 self.send_message(chat_id, help_text)
 
         # 3. Callback queries
@@ -317,6 +323,50 @@ class TelegramBotClient:
             "inline_keyboard": [[{"text": "🚀 Играть сейчас", "web_app": {"url": self.web_app_url}}]]
         }
         self.send_message(chat_id, lb_text, reply_markup=markup)
+
+    @staticmethod
+    def _is_admin(chat_id: int, sender_id: Optional[int]) -> bool:
+        admin_id = str(ADMIN_CHAT_ID or "").strip()
+        if not admin_id:
+            return False
+        return str(chat_id) == admin_id and str(sender_id or "") == admin_id
+
+    def send_admin_stats(self, chat_id: int):
+        stats = database.get_admin_stats()
+        planet_lines = [
+            f"  • {html.escape(p['name'])}: <b>{p['count']}</b>"
+            for p in stats["planets"]
+        ] or ["  • Пока нет данных"]
+
+        top_lines = []
+        for idx, p in enumerate(stats["top_pilots"], 1):
+            uname = f" (@{html.escape(p['username'])})" if p["username"] else ""
+            top_lines.append(
+                f"  {idx}. <b>{html.escape(p['name'])}</b>{uname} — {p['balance']:,} ⚡ ({html.escape(p['planet'])})"
+            )
+        if not top_lines:
+            top_lines = ["  • Пока нет пилотов"]
+
+        lines = [
+            "📊 <b>СВОДКА ROCKETPOCKET (АДМИН)</b>",
+            "",
+            f"👥 Всего пилотов: <b>{stats['total_users']:,}</b>",
+            f"🆕 Новых за 24ч: <b>{stats['new_24h']:,}</b>",
+            f"🟢 Активных за 24ч: <b>{stats['active_24h']:,}</b>",
+            f"🤝 Пришли по рефералке: <b>{stats['referred_users']:,}</b>",
+            f"🔥 Стрик 2+ дней: <b>{stats['streak_2plus']:,}</b>",
+            "",
+            f"⚡ Всего тапов: <b>{stats['total_taps']:,}</b>",
+            f"💰 Суммарный баланс: <b>{stats['total_balance']:,} ⚡</b>",
+            f"⭐️ Покупок Stars: <b>{stats['orders_count']}</b> на <b>{stats['total_stars']:,} ⭐️</b>",
+            "",
+            "🪐 <b>Распределение по планетам:</b>",
+            *planet_lines,
+            "",
+            "🏆 <b>Топ-5 пилотов:</b>",
+            *top_lines,
+        ]
+        self.send_message(chat_id, "\n".join(lines))
 
     def start_polling(self):
         logger.info("Bot polling loop started...")

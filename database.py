@@ -881,4 +881,93 @@ def claim_daily_mission(telegram_id: int, mission_id: str) -> Dict[str, Any]:
             conn.close()
 
 
+def get_admin_stats() -> Dict[str, Any]:
+    """Aggregates operational metrics for the admin /stats command."""
+    now = int(time.time())
+    day_ago = now - 86400
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    with _db_lock:
+        conn = get_connection()
+        try:
+            cursor = conn.cursor()
+            summary = cursor.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_users,
+                    SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS new_24h,
+                    SUM(CASE WHEN last_sync >= ? OR daily_day = ? THEN 1 ELSE 0 END) AS active_24h,
+                    SUM(CASE WHEN referrer_id IS NOT NULL THEN 1 ELSE 0 END) AS referred_users,
+                    COALESCE(SUM(balance), 0) AS total_balance,
+                    COALESCE(SUM(taps_count), 0) AS total_taps,
+                    SUM(CASE WHEN streak_days >= 2 THEN 1 ELSE 0 END) AS streak_2plus
+                FROM users
+                """,
+                (day_ago, day_ago, today_utc),
+            ).fetchone()
+
+            tx_summary = cursor.execute(
+                """
+                SELECT
+                    COUNT(*) AS orders_count,
+                    COALESCE(SUM(stars_amount), 0) AS total_stars
+                FROM transactions
+                WHERE status = 'COMPLETED'
+                """
+            ).fetchone()
+
+            planet_rows = cursor.execute(
+                """
+                SELECT COALESCE(planet_stage, 0) AS stage, COUNT(*) AS cnt
+                FROM users
+                GROUP BY COALESCE(planet_stage, 0)
+                ORDER BY stage ASC
+                """
+            ).fetchall()
+
+            top_rows = cursor.execute(
+                """
+                SELECT first_name, username, balance, COALESCE(planet_stage, 0) AS planet_stage
+                FROM users
+                ORDER BY balance DESC
+                LIMIT 5
+                """
+            ).fetchall()
+
+            planets_breakdown = []
+            for r in planet_rows:
+                idx = max(0, min(int(r["stage"]), len(PLANETS) - 1))
+                planets_breakdown.append({
+                    "stage": idx,
+                    "name": PLANETS[idx]["name"],
+                    "count": int(r["cnt"] or 0),
+                })
+
+            top_pilots = []
+            for r in top_rows:
+                idx = max(0, min(int(r["planet_stage"]), len(PLANETS) - 1))
+                top_pilots.append({
+                    "name": (r["first_name"] or "Пилот").strip() or "Пилот",
+                    "username": (r["username"] or "").strip(),
+                    "balance": int(r["balance"] or 0),
+                    "planet": PLANETS[idx]["name"],
+                })
+
+            return {
+                "total_users": int(summary["total_users"] or 0),
+                "new_24h": int(summary["new_24h"] or 0),
+                "active_24h": int(summary["active_24h"] or 0),
+                "referred_users": int(summary["referred_users"] or 0),
+                "total_balance": int(summary["total_balance"] or 0),
+                "total_taps": int(summary["total_taps"] or 0),
+                "streak_2plus": int(summary["streak_2plus"] or 0),
+                "orders_count": int(tx_summary["orders_count"] or 0),
+                "total_stars": int(tx_summary["total_stars"] or 0),
+                "planets": planets_breakdown,
+                "top_pilots": top_pilots,
+            }
+        finally:
+            conn.close()
+
+
 init_db()
