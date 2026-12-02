@@ -4,7 +4,7 @@ import os
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, List
 
 logger = logging.getLogger("database")
@@ -16,6 +16,18 @@ DEFAULT_CLAIMED_TASKS = {"task1": True, "task2": False, "task3": False, "task4":
 
 AD_BOOST_COOLDOWN_SEC = 300  # 5 minutes
 AD_BOOST_DAILY_LIMIT = 5
+EVENT_COOLDOWN_SEC = 30
+
+PLANETS = [
+    {"stage": 0, "name": "Земля", "next_name": "Орбита МКС", "goal": 1000, "reward": 300, "tap_bonus": 1},
+    {"stage": 1, "name": "Орбита МКС", "next_name": "Луна", "goal": 10000, "reward": 1500, "tap_bonus": 2},
+    {"stage": 2, "name": "Луна", "next_name": "Марс", "goal": 50000, "reward": 5000, "tap_bonus": 3},
+    {"stage": 3, "name": "Марс", "next_name": "Титан", "goal": 250000, "reward": 20000, "tap_bonus": 5},
+    {"stage": 4, "name": "Титан", "next_name": "Альфа Центавра", "goal": 1000000, "reward": 75000, "tap_bonus": 10},
+    {"stage": 5, "name": "Альфа Центавра", "next_name": None, "goal": 1000000, "reward": 0, "tap_bonus": 0},
+]
+
+STREAK_REWARDS = [200, 400, 750, 1200, 2000, 3500, 5000]
 
 # In-game Telegram Stars catalog (single source of truth for Bot + Backend API)
 STARS_CATALOG = {
@@ -85,6 +97,9 @@ def init_db():
                 multitap_level INTEGER DEFAULT 1,
                 energy_level INTEGER DEFAULT 1,
                 passive_level INTEGER DEFAULT 0,
+                solar_level INTEGER DEFAULT 0,
+                rover_level INTEGER DEFAULT 0,
+                dock_level INTEGER DEFAULT 0,
                 taps_count INTEGER DEFAULT 0,
                 claimed_tasks TEXT DEFAULT '{"task1":true,"task2":false,"task3":false,"task4":false}',
                 referrer_id INTEGER,
@@ -97,6 +112,15 @@ def init_db():
                 last_ad_boost INTEGER DEFAULT 0,
                 ad_boosts_today INTEGER DEFAULT 0,
                 ad_boost_day TEXT DEFAULT '',
+                planet_stage INTEGER DEFAULT 0,
+                last_event_claim INTEGER DEFAULT 0,
+                turbo_until INTEGER DEFAULT 0,
+                streak_days INTEGER DEFAULT 0,
+                last_streak_day TEXT DEFAULT '',
+                daily_day TEXT DEFAULT '',
+                daily_taps INTEGER DEFAULT 0,
+                daily_upgrades INTEGER DEFAULT 0,
+                daily_claimed TEXT DEFAULT '{}',
                 created_at INTEGER DEFAULT 0
             )
             """)
@@ -115,6 +139,18 @@ def init_db():
                 "energy_exact": "REAL DEFAULT 500.0",
                 "ad_boosts_today": "INTEGER DEFAULT 0",
                 "ad_boost_day": "TEXT DEFAULT ''",
+                "solar_level": "INTEGER DEFAULT 0",
+                "rover_level": "INTEGER DEFAULT 0",
+                "dock_level": "INTEGER DEFAULT 0",
+                "planet_stage": "INTEGER DEFAULT 0",
+                "last_event_claim": "INTEGER DEFAULT 0",
+                "turbo_until": "INTEGER DEFAULT 0",
+                "streak_days": "INTEGER DEFAULT 0",
+                "last_streak_day": "TEXT DEFAULT ''",
+                "daily_day": "TEXT DEFAULT ''",
+                "daily_taps": "INTEGER DEFAULT 0",
+                "daily_upgrades": "INTEGER DEFAULT 0",
+                "daily_claimed": "TEXT DEFAULT '{}'",
             }
             for col, col_def in migrations.items():
                 if col not in existing_cols:
@@ -143,6 +179,15 @@ def init_db():
             conn.close()
 
 
+def _total_passive_per_hour(row: sqlite3.Row) -> int:
+    keys = row.keys()
+    p = (row["passive_level"] or 0) * 120
+    s = (row["solar_level"] or 0) * 300 if "solar_level" in keys else 0
+    r = (row["rover_level"] or 0) * 750 if "rover_level" in keys else 0
+    d = (row["dock_level"] or 0) * 1800 if "dock_level" in keys else 0
+    return p + s + r + d
+
+
 def _serialize_user(row: sqlite3.Row, passive_earned: int = 0) -> Dict[str, Any]:
     data = dict(row)
     try:
@@ -152,7 +197,21 @@ def _serialize_user(row: sqlite3.Row, passive_earned: int = 0) -> Dict[str, Any]
     tasks = dict(DEFAULT_CLAIMED_TASKS)
     tasks.update({k: bool(v) for k, v in parsed_tasks.items() if k in DEFAULT_CLAIMED_TASKS})
     data["claimed_tasks"] = tasks
+
+    try:
+        parsed_daily = json.loads(data.get("daily_claimed") or "{}")
+    except Exception:
+        parsed_daily = {}
+    data["daily_claimed"] = {
+        "d_taps": bool(parsed_daily.get("d_taps")),
+        "d_upg": bool(parsed_daily.get("d_upg")),
+    }
+
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    data["streak_claimed_today"] = (data.get("last_streak_day") == today)
     data["passive_earned_last_session"] = passive_earned
+    data["passive_per_hour"] = _total_passive_per_hour(row)
+    data["server_time"] = int(time.time())
     return data
 
 
@@ -211,6 +270,7 @@ def _ensure_user_in_tx(
 
     prev_last_sync = row["last_sync"] or now
     elapsed = max(0, now - prev_last_sync)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     if first_name or username is not None:
         cursor.execute(
@@ -218,9 +278,19 @@ def _ensure_user_in_tx(
             (first_name or row["first_name"], username if username is not None else row["username"], telegram_id),
         )
 
-    passive_level = row["passive_level"] or 0
+    if (row["daily_day"] or "") != today:
+        cursor.execute(
+            """
+            UPDATE users
+            SET daily_day = ?, daily_taps = 0, daily_upgrades = 0, daily_claimed = '{}'
+            WHERE telegram_id = ?
+            """,
+            (today, telegram_id),
+        )
+
+    passive_per_hour = _total_passive_per_hour(row)
     passive_seconds = min(elapsed, 3 * 3600)
-    passive_earned = int(passive_seconds * passive_level * (120.0 / 3600.0))
+    passive_earned = int(passive_seconds * (passive_per_hour / 3600.0))
 
     max_energy = max(100, row["max_energy"] or 500)
     base_exact = row["energy_exact"] if row["energy_exact"] is not None else float(row["energy"] or 0)
@@ -295,20 +365,23 @@ def sync_taps(
             accepted_taps = min(safe_taps, max_possible_taps)
 
             energy_spent = accepted_taps * multitap
-            score_earned = accepted_taps * multitap
+            is_turbo = (row["turbo_until"] or 0) >= now
+            score_multiplier = 3 if is_turbo else 1
+            score_earned = accepted_taps * multitap * score_multiplier
 
             new_balance = (row["balance"] or 0) + score_earned
             new_exact = max(0.0, available_exact - energy_spent)
             new_energy = int(new_exact)
             new_taps = (row["taps_count"] or 0) + accepted_taps
+            new_daily_taps = (row["daily_taps"] or 0) + accepted_taps
 
             cursor.execute(
                 """
                 UPDATE users
-                SET balance = ?, energy = ?, energy_exact = ?, taps_count = ?, last_sync = ?
+                SET balance = ?, energy = ?, energy_exact = ?, taps_count = ?, daily_taps = ?, last_sync = ?
                 WHERE telegram_id = ?
                 """,
-                (new_balance, new_energy, new_exact, new_taps, now, telegram_id),
+                (new_balance, new_energy, new_exact, new_taps, new_daily_taps, now, telegram_id),
             )
 
             # Credit 10% referral bonus from earned tap score cleanly without rounding loss
@@ -342,19 +415,27 @@ def sync_taps(
             conn.close()
 
 
+UPGRADE_SPECS = {
+    "multitap": {"col": "multitap_level", "base": 100, "mult": 1.6, "offset": 1},
+    "energy": {"col": "energy_level", "base": 150, "mult": 1.7, "offset": 1},
+    "passive": {"col": "passive_level", "base": 250, "mult": 2.0, "offset": 0},
+    "solar": {"col": "solar_level", "base": 900, "mult": 1.85, "offset": 0},
+    "rover": {"col": "rover_level", "base": 3200, "mult": 1.9, "offset": 0},
+    "dock": {"col": "dock_level", "base": 10000, "mult": 2.0, "offset": 0},
+}
+
+
 def get_upgrade_cost(upgrade_type: str, current_level: int) -> int:
-    if upgrade_type == "multitap":
-        return int(100 * (1.6 ** max(0, current_level - 1)))
-    if upgrade_type == "energy":
-        return int(150 * (1.7 ** max(0, current_level - 1)))
-    if upgrade_type == "passive":
-        return int(250 * (2.0 ** max(0, current_level)))
-    raise ValueError("Invalid upgrade type")
+    spec = UPGRADE_SPECS.get(upgrade_type)
+    if not spec:
+        raise ValueError("Invalid upgrade type")
+    return int(spec["base"] * (spec["mult"] ** max(0, current_level - spec["offset"])))
 
 
 def buy_upgrade(telegram_id: int, upgrade_type: str) -> Dict[str, Any]:
     """Atomic server-authoritative upgrade purchase."""
-    if upgrade_type not in ("multitap", "energy", "passive"):
+    spec = UPGRADE_SPECS.get(upgrade_type)
+    if not spec:
         return {"ok": False, "error": "Invalid upgrade type"}
 
     with _db_lock:
@@ -364,12 +445,7 @@ def buy_upgrade(telegram_id: int, upgrade_type: str) -> Dict[str, Any]:
             cursor.execute("BEGIN IMMEDIATE")
             row, _, _ = _ensure_user_in_tx(cursor, telegram_id)
 
-            lvl_col = {
-                "multitap": "multitap_level",
-                "energy": "energy_level",
-                "passive": "passive_level",
-            }[upgrade_type]
-
+            lvl_col = spec["col"]
             current_lvl = row[lvl_col] or 0
             cost = get_upgrade_cost(upgrade_type, current_lvl)
             if (row["balance"] or 0) < cost:
@@ -384,14 +460,15 @@ def buy_upgrade(telegram_id: int, upgrade_type: str) -> Dict[str, Any]:
                 cursor.execute(
                     """
                     UPDATE users
-                    SET balance = ?, energy_level = ?, max_energy = ?, energy = ?, energy_exact = ?
+                    SET balance = ?, energy_level = ?, max_energy = ?, energy = ?, energy_exact = ?,
+                        daily_upgrades = daily_upgrades + 1
                     WHERE telegram_id = ?
                     """,
                     (new_balance, new_lvl, new_max_energy, new_max_energy, float(new_max_energy), telegram_id),
                 )
             else:
                 cursor.execute(
-                    f"UPDATE users SET balance = ?, {lvl_col} = ? WHERE telegram_id = ?",
+                    f"UPDATE users SET balance = ?, {lvl_col} = ?, daily_upgrades = daily_upgrades + 1 WHERE telegram_id = ?",
                     (new_balance, new_lvl, telegram_id),
                 )
 
@@ -430,6 +507,9 @@ def claim_quest(telegram_id: int, task_id: str) -> Dict[str, Any]:
                 (row["multitap_level"] or 1) > 1
                 or (row["energy_level"] or 1) > 1
                 or (row["passive_level"] or 0) > 0
+                or (row["solar_level"] or 0) > 0
+                or (row["rover_level"] or 0) > 0
+                or (row["dock_level"] or 0) > 0
             ):
                 reward = 500
             elif task_id == "task4" and (row["referrals_count"] or 0) >= 1:
@@ -612,6 +692,188 @@ def process_stars_purchase(
             conn.execute("ROLLBACK")
             logger.warning(f"Duplicate transaction ignored: {charge_id}")
             return {"status": "duplicate"}
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def launch_planet(telegram_id: int) -> Dict[str, Any]:
+    """Advances player to the next planet expedition stage with milestone reward."""
+    with _db_lock:
+        conn = get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE")
+            row, _, _ = _ensure_user_in_tx(cursor, telegram_id)
+            stage = row["planet_stage"] or 0
+            if stage >= len(PLANETS) - 1:
+                conn.execute("ROLLBACK")
+                return {"ok": False, "error": "Галактика уже полностью покорена!"}
+
+            spec = PLANETS[stage]
+            if (row["balance"] or 0) < spec["goal"]:
+                conn.execute("ROLLBACK")
+                return {"ok": False, "error": f"Нужно накопить {spec['goal']:,} ⚡"}
+
+            new_stage = stage + 1
+            reward = spec["reward"]
+            tap_bonus = spec["tap_bonus"]
+
+            cursor.execute(
+                """
+                UPDATE users
+                SET planet_stage = ?,
+                    balance = balance + ?,
+                    multitap_level = multitap_level + ?
+                WHERE telegram_id = ?
+                """,
+                (new_stage, reward, tap_bonus, telegram_id),
+            )
+            conn.execute("COMMIT")
+            cursor.execute("SELECT * FROM users WHERE telegram_id = ?", (telegram_id,))
+            return {
+                "ok": True,
+                "planet_name": PLANETS[new_stage]["name"],
+                "reward": reward,
+                "tap_bonus": tap_bonus,
+                "user": _serialize_user(cursor.fetchone()),
+            }
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def trigger_space_event(telegram_id: int, event_type: str) -> Dict[str, Any]:
+    """Server-rate-limited in-flight asteroid bonus or 10s x3 turbo flare."""
+    if event_type not in ("asteroid", "turbo"):
+        return {"ok": False, "error": "Unknown event type"}
+
+    with _db_lock:
+        conn = get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE")
+            now = int(time.time())
+            row, _, _ = _ensure_user_in_tx(cursor, telegram_id, now=now)
+
+            if now - (row["last_event_claim"] or 0) < EVENT_COOLDOWN_SEC:
+                conn.execute("ROLLBACK")
+                return {"ok": False, "error": "Событие перезаряжается"}
+
+            reward = 0
+            turbo_until = row["turbo_until"] or 0
+
+            if event_type == "asteroid":
+                reward = max(150, min(5000, int((row["balance"] or 0) * 0.03) + (row["multitap_level"] or 1) * 25))
+                cursor.execute(
+                    "UPDATE users SET balance = balance + ?, last_event_claim = ? WHERE telegram_id = ?",
+                    (reward, now, telegram_id),
+                )
+            else:
+                turbo_until = now + 10
+                cursor.execute(
+                    "UPDATE users SET turbo_until = ?, last_event_claim = ? WHERE telegram_id = ?",
+                    (turbo_until, now, telegram_id),
+                )
+
+            conn.execute("COMMIT")
+            cursor.execute("SELECT * FROM users WHERE telegram_id = ?", (telegram_id,))
+            return {
+                "ok": True,
+                "event_type": event_type,
+                "reward": reward,
+                "turbo_until": turbo_until,
+                "user": _serialize_user(cursor.fetchone()),
+            }
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def claim_daily_streak(telegram_id: int) -> Dict[str, Any]:
+    """Grants daily login streak reward (Day 1..7)."""
+    with _db_lock:
+        conn = get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE")
+            row, _, _ = _ensure_user_in_tx(cursor, telegram_id)
+            now_dt = datetime.now(timezone.utc)
+            today = now_dt.strftime("%Y-%m-%d")
+            yesterday = (now_dt - timedelta(days=1)).strftime("%Y-%m-%d")
+
+            if (row["last_streak_day"] or "") == today:
+                conn.execute("ROLLBACK")
+                return {"ok": False, "error": "Сегодняшний бонус уже получен"}
+
+            prev_streak = row["streak_days"] or 0
+            new_streak = ((prev_streak % 7) + 1) if (row["last_streak_day"] or "") == yesterday else 1
+            reward = STREAK_REWARDS[new_streak - 1]
+
+            cursor.execute(
+                """
+                UPDATE users
+                SET streak_days = ?, last_streak_day = ?, balance = balance + ?
+                WHERE telegram_id = ?
+                """,
+                (new_streak, today, reward, telegram_id),
+            )
+            conn.execute("COMMIT")
+            cursor.execute("SELECT * FROM users WHERE telegram_id = ?", (telegram_id,))
+            return {
+                "ok": True,
+                "streak_day": new_streak,
+                "reward": reward,
+                "user": _serialize_user(cursor.fetchone()),
+            }
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
+
+
+def claim_daily_mission(telegram_id: int, mission_id: str) -> Dict[str, Any]:
+    """Claims 24h resetting daily mission."""
+    if mission_id not in ("d_taps", "d_upg"):
+        return {"ok": False, "error": "Unknown daily mission"}
+
+    with _db_lock:
+        conn = get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("BEGIN IMMEDIATE")
+            row, _, _ = _ensure_user_in_tx(cursor, telegram_id)
+            user = _serialize_user(row)
+            claimed = user["daily_claimed"]
+
+            if claimed.get(mission_id):
+                conn.execute("ROLLBACK")
+                return {"ok": False, "error": "Награда за сегодня уже получена"}
+
+            reward = 0
+            if mission_id == "d_taps" and (row["daily_taps"] or 0) >= 200:
+                reward = 600
+            elif mission_id == "d_upg" and (row["daily_upgrades"] or 0) >= 1:
+                reward = 800
+            else:
+                conn.execute("ROLLBACK")
+                return {"ok": False, "error": "Условие на сегодня ещё не выполнено"}
+
+            claimed[mission_id] = True
+            cursor.execute(
+                "UPDATE users SET balance = balance + ?, daily_claimed = ? WHERE telegram_id = ?",
+                (reward, json.dumps(claimed), telegram_id),
+            )
+            conn.execute("COMMIT")
+            cursor.execute("SELECT * FROM users WHERE telegram_id = ?", (telegram_id,))
+            return {"ok": True, "reward": reward, "user": _serialize_user(cursor.fetchone())}
         except Exception:
             conn.execute("ROLLBACK")
             raise

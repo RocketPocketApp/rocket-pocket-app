@@ -103,7 +103,7 @@ class SyncTapsPayload(BaseModel):
 
 class UpgradePayload(BaseModel):
     initData: str = Field(..., max_length=4096)
-    upgradeType: str = Field(..., pattern="^(multitap|energy|passive)$")
+    upgradeType: str = Field(..., pattern="^(multitap|energy|passive|solar|rover|dock)$")
 
 
 class QuestPayload(BaseModel):
@@ -122,6 +122,16 @@ class InvoiceRequest(BaseModel):
 
 class LeaderboardPayload(BaseModel):
     initData: Optional[str] = Field(None, max_length=4096)
+
+
+class EventPayload(BaseModel):
+    initData: str = Field(..., max_length=4096)
+    eventType: str = Field(..., pattern="^(asteroid|turbo)$")
+
+
+class DailyMissionPayload(BaseModel):
+    initData: str = Field(..., max_length=4096)
+    missionId: str = Field(..., pattern="^(d_taps|d_upg)$")
 
 
 @app.post("/api/user-profile")
@@ -181,6 +191,75 @@ async def api_claim_quest(payload: QuestPayload):
     res = database.claim_quest(user["id"], payload.taskId)
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error", "Quest claim failed"))
+    return {
+        "ok": True,
+        "reward": res["reward"],
+        "user": res["user"],
+        "rank": database.get_user_rank(user["id"]),
+    }
+
+
+@app.post("/api/launch-planet")
+async def api_launch_planet(payload: AuthPayload):
+    user = verify_telegram_init_data(payload.initData, BOT_TOKEN)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid cryptographic signature")
+    res = database.launch_planet(user["id"])
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Launch failed"))
+    return {
+        "ok": True,
+        "planet_name": res["planet_name"],
+        "reward": res["reward"],
+        "tap_bonus": res["tap_bonus"],
+        "user": res["user"],
+        "rank": database.get_user_rank(user["id"]),
+    }
+
+
+@app.post("/api/trigger-event")
+async def api_trigger_event(payload: EventPayload):
+    user = verify_telegram_init_data(payload.initData, BOT_TOKEN)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid cryptographic signature")
+    res = database.trigger_space_event(user["id"], payload.eventType)
+    if not res.get("ok"):
+        raise HTTPException(status_code=429, detail=res.get("error", "Event cooldown"))
+    return {
+        "ok": True,
+        "event_type": res["event_type"],
+        "reward": res["reward"],
+        "turbo_until": res["turbo_until"],
+        "user": res["user"],
+        "rank": database.get_user_rank(user["id"]),
+    }
+
+
+@app.post("/api/claim-streak")
+async def api_claim_streak(payload: AuthPayload):
+    user = verify_telegram_init_data(payload.initData, BOT_TOKEN)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid cryptographic signature")
+    res = database.claim_daily_streak(user["id"])
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Already claimed today"))
+    return {
+        "ok": True,
+        "streak_day": res["streak_day"],
+        "reward": res["reward"],
+        "user": res["user"],
+        "rank": database.get_user_rank(user["id"]),
+    }
+
+
+@app.post("/api/claim-daily")
+async def api_claim_daily(payload: DailyMissionPayload):
+    user = verify_telegram_init_data(payload.initData, BOT_TOKEN)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid cryptographic signature")
+    res = database.claim_daily_mission(user["id"], payload.missionId)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Daily mission failed"))
     return {
         "ok": True,
         "reward": res["reward"],
