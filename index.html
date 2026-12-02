@@ -6,9 +6,10 @@
   <title>RocketPocket</title>
   <!-- Telegram Web App JS SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <!-- Adsgram SDK (Official Telegram Ads Network) -->
+  <!-- Adsgram SDK (enabled once real blockId is configured)
   <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
-  <link rel="stylesheet" href="style.css?v=13">
+  -->
+  <link rel="stylesheet" href="style.css?v=14">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet">
@@ -143,20 +144,8 @@
         </button>
       </div>
 
-      <!-- 3 Clean Tactile 3D Action Buttons (Fits in 1 row, zero overflow) -->
+      <!-- Clean Tactile 3D Action Buttons (2 balanced columns while Adsgram is paused) -->
       <div class="action-row">
-        <button id="btn-ad-boost" class="pushable push-slate action-card-btn" type="button">
-          <span class="push-shadow"></span>
-          <span class="push-edge"></span>
-          <span class="push-front action-front">
-            <svg class="ico ico-18 text-cyan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="7" width="16" height="10" rx="2"/><path d="M22 11v2"/><path d="M7 10v4M11 10v4"/>
-            </svg>
-            <span class="action-title">Полный бак</span>
-            <span class="action-sub">За рекламу</span>
-          </span>
-        </button>
-
         <button id="btn-open-shop" class="pushable push-gold action-card-btn" type="button">
           <span class="push-shadow"></span>
           <span class="push-edge"></span>
@@ -595,6 +584,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>

@@ -1324,7 +1324,8 @@ if (leaderboardModal) {
 }
 
 // Adsgram / Boost (No free exploit on ad failure/block)
-btnAdBoost.addEventListener('click', () => {
+if (btnAdBoost) {
+  btnAdBoost.addEventListener('click', () => {
   triggerHaptic('medium');
   const completeBoost = async () => {
     if (BACKEND_API_URL && tg && tg.initData) {
@@ -1361,7 +1362,8 @@ btnAdBoost.addEventListener('click', () => {
     triggerHaptic('error');
     showNotice("📺 Рекламный модуль Adsgram сейчас недоступен.");
   }
-});
+  });
+}
 
 // Referrals
 copyRefBtn.addEventListener('click', () => {
