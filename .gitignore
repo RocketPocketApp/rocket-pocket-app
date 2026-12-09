@@ -17,3 +17,24 @@ overnight_summary.md
 
 # Server backups
 backups/
+*.tar.gz
+*.tgz
+*.zip
+
+# Private keys / certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+*.ovpn
+
+# Personal / local files (never publish)
+audio_*.ogg
+*.ogg
+AI-FREELANCE-CATALOG*
+AI-TRACKER.csv
+courses_*

@@ -9,7 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY config.py database.py server.py bot_runner.py entrypoint.py ./
+COPY config.py database.py security_utils.py server.py bot_runner.py entrypoint.py ./
 
 RUN mkdir -p /app/data && useradd -m -u 10001 appuser && chown -R appuser:appuser /app
 USER appuser

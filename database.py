@@ -67,6 +67,13 @@ def get_connection():
         os.makedirs(db_dir, exist_ok=True)
     conn = sqlite3.connect(DB_FILE, timeout=15.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
+    # The database contains Telegram IDs, usernames and balances.  Keep it
+    # private for the service account instead of the default 0644.
+    if os.name != "nt":
+        try:
+            os.chmod(DB_FILE, 0o600)
+        except OSError:
+            logger.warning("Could not restrict permissions on %s", DB_FILE)
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.execute("PRAGMA synchronous = NORMAL;")
     conn.execute("PRAGMA busy_timeout = 5000;")

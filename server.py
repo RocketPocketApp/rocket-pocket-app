@@ -14,11 +14,18 @@ import httpx2
 
 import database
 from config import BOT_TOKEN, ADMIN_BOT_TOKEN, ADMIN_CHAT_ID
+from security_utils import install_secret_redaction
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+install_secret_redaction()
 logger = logging.getLogger("secure_backend")
 
-app = FastAPI(title="RocketPocket Secure Backend", docs_url=None, redoc_url=None)
+app = FastAPI(
+    title="RocketPocket Secure Backend",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -77,6 +84,7 @@ def verify_telegram_init_data(init_data: str, bot_token: str) -> Optional[Dict[s
 
 sync_rate_limit: Dict[int, float] = {}
 feedback_rate_limit: Dict[int, float] = {}
+invoice_rate_limit: Dict[int, float] = {}
 
 
 def _check_rate_limit(cache: Dict[int, float], user_id: int, min_interval: float, now: float) -> bool:
@@ -285,6 +293,10 @@ async def create_stars_invoice(payload: InvoiceRequest):
     user = verify_telegram_init_data(payload.initData, BOT_TOKEN)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid cryptographic signature")
+
+    now = time.time()
+    if not _check_rate_limit(invoice_rate_limit, user["id"], 3.0, now):
+        raise HTTPException(status_code=429, detail="Too Many Requests")
 
     item = database.STARS_CATALOG.get(payload.itemId)
     if not item:

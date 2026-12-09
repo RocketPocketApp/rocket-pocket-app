@@ -13,11 +13,13 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger("tg_bot")
-
 from config import ADMIN_CHAT_ID, BOT_TOKEN, WEB_APP_URL
+from security_utils import install_secret_redaction
 import database
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+install_secret_redaction()
+logger = logging.getLogger("tg_bot")
 
 
 class TelegramBotClient:
@@ -138,17 +140,27 @@ class TelegramBotClient:
                 charge_id = sp.get("telegram_payment_charge_id", "")
                 payload = sp.get("invoice_payload", "")
 
-                item_id = "starter_pack"
-                if "item:" in payload:
+                item_id = None
+                if payload.startswith("item:"):
                     parts = payload.split(":")
                     if len(parts) >= 2:
                         item_id = parts[1]
 
+                item_info = database.STARS_CATALOG.get(item_id) if item_id else None
+                if not item_info or total_stars != item_info["stars"] or not charge_id:
+                    logger.warning(
+                        "Rejected successful_payment from %s: item=%r amount=%r has_charge_id=%s",
+                        chat_id,
+                        item_id,
+                        total_stars,
+                        bool(charge_id),
+                    )
+                    return
+
                 result = database.process_stars_purchase(chat_id, charge_id, item_id, total_stars)
-                item_info = database.STARS_CATALOG.get(item_id, {})
                 item_title = html.escape(item_info.get("title", "Космический набор"))
 
-                logger.info(f"Processed Stars payment from {chat_id}: {result}")
+                logger.info("Processed Stars payment from %s: %s", chat_id, result)
 
                 congrats = (
                     f"🌟 <b>ОПЛАТА УСПЕШНО ЗАВЕРШЕНА!</b>\n\n"

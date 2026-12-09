@@ -8,6 +8,7 @@ import time
 import urllib.request
 import uvicorn
 from bot_runner import TelegramBotClient, BOT_TOKEN
+from security_utils import install_secret_redaction
 
 if sys.platform == "win32":
     try:
@@ -71,6 +72,7 @@ def start_tunnel():
     return proc, tunnel_url
 
 def main():
+    install_secret_redaction()
     # 1. Start FastAPI backend
     server_thread = threading.Thread(target=run_fastapi, daemon=True)
     server_thread.start()

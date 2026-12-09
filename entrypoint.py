@@ -5,9 +5,11 @@ import uvicorn
 
 from bot_runner import TelegramBotClient
 from config import BOT_TOKEN, WEB_APP_URL
+from security_utils import install_secret_redaction
 import database
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+install_secret_redaction()
 logger = logging.getLogger("entrypoint")
 
 

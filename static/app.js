@@ -3,12 +3,11 @@ const tg = window.Telegram ? window.Telegram.WebApp : null;
 const BOT_USERNAME = "TheRocketPocketBot";
 
 // Backend API URL (zero bot tokens in frontend JS)
-const urlParams = new URLSearchParams(window.location.search);
-const BACKEND_API_URL = urlParams.get('api') || (
-  ['localhost', '127.0.0.1'].includes(window.location.hostname)
-    ? window.location.origin
-    : 'https://rp.nwtr.net'
-);
+// Never allow an arbitrary backend from a query parameter: it would make it
+// possible to send the Telegram initData to an attacker-controlled server.
+const BACKEND_API_URL = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+  ? window.location.origin
+  : 'https://rp.nwtr.net';
 
 // Game State with Persistent Local Storage + Server Authority Sync
 const DEFAULT_STATE = {
