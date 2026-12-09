@@ -20,6 +20,14 @@ _GITHUB_TOKEN_RE = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_
 _BEARER_RE = re.compile(r"(?i)(authorization:\s*bearer\s+)[^\s,;]+")
 
 
+def redact_text(message: str) -> str:
+    """Return a copy of *message* with known secret formats replaced."""
+
+    redacted = _TELEGRAM_TOKEN_RE.sub("<redacted-telegram-token>", message)
+    redacted = _GITHUB_TOKEN_RE.sub("<redacted-github-token>", redacted)
+    return _BEARER_RE.sub(r"\1<redacted>", redacted)
+
+
 class RedactSecretsFilter(logging.Filter):
     """Replace secret-looking substrings in log records."""
 
@@ -29,10 +37,7 @@ class RedactSecretsFilter(logging.Filter):
         except Exception:
             return True
 
-        redacted = _TELEGRAM_TOKEN_RE.sub("<redacted-telegram-token>", message)
-        redacted = _GITHUB_TOKEN_RE.sub("<redacted-github-token>", redacted)
-        redacted = _BEARER_RE.sub(r"\1<redacted>", redacted)
-
+        redacted = redact_text(message)
         if redacted != message:
             record.msg = redacted
             record.args = ()

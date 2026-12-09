@@ -4,6 +4,8 @@ import json
 import os
 import sys
 
+from security_utils import redact_text
+
 # Ensure UTF-8 output on Windows
 sys.stdout.reconfigure(encoding='utf-8')
 sys.stderr.reconfigure(encoding='utf-8')
@@ -128,7 +130,7 @@ def check_bot_api():
                 bot_name = data["result"].get("username")
                 return True, f"@{bot_name} online & responding"
     except Exception as e:
-        return False, str(e)
+        return False, redact_text(str(e))
     return False, "Unknown API error"
 
 def run_overnight_cycle(cycle_num):

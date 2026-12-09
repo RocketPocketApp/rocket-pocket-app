@@ -78,7 +78,8 @@ def verify_telegram_init_data(init_data: str, bot_token: str) -> Optional[Dict[s
             return user_obj
         return None
     except Exception as e:
-        logger.error(f"Error validating initData: {e}")
+        # Do not put the raw initData/query string into logs.
+        logger.error("Error validating initData: %s", type(e).__name__)
         return None
 
 

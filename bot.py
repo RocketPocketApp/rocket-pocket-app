@@ -20,7 +20,10 @@ from aiogram.types import (
     WebAppInfo,
 )
 
+from security_utils import install_secret_redaction
+
 logging.basicConfig(level=logging.INFO)
+install_secret_redaction()
 logger = logging.getLogger(__name__)
 
 from config import BOT_TOKEN, WEB_APP_URL
