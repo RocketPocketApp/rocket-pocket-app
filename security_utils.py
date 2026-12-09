@@ -60,6 +60,10 @@ def install_secret_redaction() -> None:
         "uvicorn",
         "uvicorn.error",
         "uvicorn.access",
+        "secure_backend",
+        "tg_bot",
+        "entrypoint",
+        "database",
     ):
         logger = logging.getLogger(name)
         if not any(isinstance(f, RedactSecretsFilter) for f in logger.filters):
